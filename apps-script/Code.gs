@@ -28,14 +28,20 @@ const API_VERSION = 1;
 
 // Change this whenever you change this file. status() compares it with the deployed web app's,
 // so you can tell when the web app is still running an older version.
-const BUILD = '2026-11-28.1';
+const BUILD = '2026-12-17.6';
 
 const SCHEMA = {
   Cellar: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'window', 'bottles', 'status',
     'storage', 'price', 'purchased', 'notes', 'hidden', 'created', 'updated', 'collectBy', 'arrival', 'region', 'collectTime', 'pinned'],
   Consumed: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'price', 'purchased',
     'consumedOn', 'rating', 'notes', 'hidden', 'created', 'updated', 'region'],
+  // Wines you're keeping an eye on (/watch). Owner-only: never sent to the page or to guests.
+  // price is the lowest seen, where is where, seen is when.
+  Watchlist: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'region', 'price', 'where', 'seen',
+    'notes', 'created', 'updated', 'suggestedBy'],
 };
+// The tabs the website reads and changes. The Watchlist is only for the bot.
+const BOTTLE_TABS = ['Cellar', 'Consumed'];
 
 // How each field is checked. A field not listed here is free text (trimmed, max 1000 characters).
 const FIELD_RULES = {
@@ -48,6 +54,7 @@ const FIELD_RULES = {
   purchased: { type: 'date', label: 'Bought on' },
   consumedOn: { type: 'date', label: 'Consumed on' },
   collectBy: { type: 'date', label: 'Due by' },
+  seen: { type: 'date', label: 'Seen on' },
   collectTime: { type: 'time', label: 'Time' },  // "15:00", apart from collectBy so the reminders still compare plain dates
   status: { type: 'enum', values: ['In cellar', 'On order'], label: 'Status' },
   arrival: { type: 'enum', values: ['Collect', 'Delivery'], label: 'Collect or delivery' },
@@ -119,9 +126,15 @@ const SETTINGS = {
     } },
   visibility: { value: ['price'], about: 'What friends don\'t see: any of ' + Object.keys(HIDEABLE).join(', ') +
     ', or none. Change it from ⚙️ Settings on the page', check: hiddenList_ },
-  aiDailyLimit: { value: 100, about: 'Most AI look-ups (bot and website together) in one day, so a leaked passkey or a stuck loop can\'t run up the bill',
-    check: function (v) { const n = Number(v); return Number.isInteger(n) && n >= 0 && n <= 1000 ? n : null; } },
+  aiDailyLimit: { value: 100, about: 'Your AI look-ups (bot and website together) in one day, so a leaked passkey or a stuck loop can\'t run up the bill. Guests have their own limits, below',
+    check: wholeUpTo_(1000) },
+  guestAiDaily: { value: 10, about: 'AI look-ups one guest can use in a day (their /suggest and label photos)', check: wholeUpTo_(1000) },
+  guestAiMonthly: { value: 20, about: 'AI look-ups one guest can use in a month', check: wholeUpTo_(10000) },
+  guestAiPoolDaily: { value: 30, about: 'AI look-ups all guests together can use in a day. They never use any of yours (aiDailyLimit)',
+    check: wholeUpTo_(1000) },
 };
+// A Settings check: a whole number from 0 to `max`, or null.
+function wholeUpTo_(max) { return function (v) { const n = Number(v); return Number.isInteger(n) && n >= 0 && n <= max ? n : null; }; }
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 // Fields whose values are matched to a list's spelling when saved ("pinot noir" → "Pinot Noir").
@@ -203,6 +216,13 @@ function migrate() {
   if (!ss.getSheetByName(LOOKUP_TABS.settings)) {
     writeTab_(ss.insertSheet(LOOKUP_TABS.settings), [['setting', 'value', 'about']].concat(Object.keys(SETTINGS)
       .map(function (k) { return [k, String(SETTINGS[k].value), SETTINGS[k].about]; })));
+  } else {
+    // A setting added since the tab was made gets its row, with the default; existing rows are left alone.
+    const st = lookupTab_(LOOKUP_TABS.settings);
+    if (st && st.at('setting') >= 0 && st.at('value') >= 0) {
+      const have = st.rows.map(function (r) { return trim_(r[st.at('setting')]); });
+      Object.keys(SETTINGS).forEach(function (k) { if (have.indexOf(k) < 0) writeSetting_(k, String(SETTINGS[k].value)); });
+    }
   }
   if (!ss.getSheetByName(LOOKUP_TABS.log)) {
     writeTab_(ss.insertSheet(LOOKUP_TABS.log), [['key', 'sentOn']]).hideSheet();
@@ -575,7 +595,7 @@ function findIn_(t, id) {
 }
 
 function findAnywhere_(id) {
-  const names = Object.keys(SCHEMA);
+  const names = BOTTLE_TABS;
   for (let i = 0; i < names.length; i++) {
     const t = table_(names[i]);
     const found = findIn_(t, id);
@@ -891,6 +911,24 @@ function tryJoin_(msg, chatId) {
   return true;
 }
 
+// /guests: everyone who joined, one Remove button each (owner only). `note` goes above the list,
+// e.g. after a Remove tap redraws it.
+function guestsView_(note) {
+  const guests = telegramGuests_();
+  const head = note ? note + '\n\n' : '';
+  if (!guests.length) {
+    const phrase = PropertiesService.getScriptProperties().getProperty('TG_JOIN_PHRASE');
+    return { text: head + 'No guests ' + (note ? 'left.' : 'yet.') + (phrase ? ' Give someone the join phrase to add one.'
+      : ' Joining is off: add a TG_JOIN_PHRASE Script property to let people join.') };
+  }
+  return {
+    text: head + '<b>Guests (' + guests.length + ')</b>\n' + guests.map(function (g) { return escH_(g.name); }).join('\n'),
+    buttons: guests.map(function (g) {
+      return [{ text: '❌ Remove ' + String(g.name).slice(0, 40), callback_data: 'unguest:' + g.id + ':list' }];
+    }),
+  };
+}
+
 function editGuests_(change) {
   withLock_(function () {
     PropertiesService.getScriptProperties().setProperties({ TELEGRAM_GUESTS: JSON.stringify(change(telegramGuests_())) });
@@ -1076,7 +1114,10 @@ function relayTelegram_(req) {
 
 // The commands listed for a guest (look-ups only) or for you (everything).
 function menuCommands_(guest) {
-  return Object.keys(TG_COMMANDS).filter(function (c) { return TG_COMMANDS[c].menu && !(guest && TG_COMMANDS[c].owner); });
+  return Object.keys(TG_COMMANDS).filter(function (c) {
+    const cmd = TG_COMMANDS[c];
+    return cmd.menu && !(guest && cmd.owner) && !(!guest && cmd.guestOnly);
+  });
 }
 
 // Run from the editor after a new command is added, so Telegram's / menu lists it.
@@ -1220,31 +1261,28 @@ const TG_COMMANDS = {
     if (!q) return { text: 'Type what to look for, e.g. /search romanee' };
     return { text: listText_('Matches for “' + escH_(q) + '”', searchRecs_(recs, q), 'Nothing in the cellar matches “' + escH_(q) + '”.') };
   } },
-  stats: { menu: true, help: 'Collection, value, consumption & rating stats', run: function (q, recs, guest) {
+  // Everything but money: prices are only in /value ("/stats value" still works, as an alias).
+  stats: { menu: true, help: 'Collection, consumption & rating stats (prices: /value)', run: function (q, recs, guest) {
     const m = /^(\S+)(?:\s+([\s\S]*))?$/.exec(q);
     const sub = m ? m[1].toLowerCase() : '';
     const search = m && m[2] ? m[2].trim() : '';
+    if (sub === 'value') return TG_COMMANDS.value.run(search, recs, guest);
     if (sub) {
       const view = STATS_VIEWS[sub];
-      if (!view) return { text: 'Unknown stat “' + escH_(sub) + '”. Try /stats value, collection, consumption or ratings.' };
+      if (!view) return { text: 'Unknown stat “' + escH_(sub) + '”. Try /stats collection, consumption or ratings, or /value for prices.' };
       return { text: view(search, recs, guest) };
     }
     const sum = function (status) {
       return recs.reduce(function (n, w) { return n + (w.status === status ? w.bottles || 1 : 0); }, 0);
     };
     const consumed = consumedRecs_(guest);
-    const value = recs.reduce(function (n, w) { return n + (w.price || 0) * (w.bottles || 1); }, 0);
-    const shelf = isHidden_('price', !guest) ? '**' : escH_(lookups_().settings.currency) + money_(value);
     const pool = inCellar_(recs).concat(consumed);
     const parts = [[
       '<b>' + sum('In cellar') + '</b> in the cellar',
       '<b>' + sum('On order') + '</b> on order',
       '<b>' + consumed.length + '</b> consumed',
-      '<b>' + shelf + '</b> on the shelf',
     ].join('\n')];
     if (pool.length) {
-      const priceBlock = priceSummaryBlock_(pool, guest, 'Spent', true);
-      if (priceBlock) parts.push(priceBlock);
       const byColour = breakdownLines_(pool, 'colour', 'By colour');
       const byGrape = breakdownLines_(pool, 'grape', 'By grape');
       const byRegion = breakdownLines_(pool, 'region', 'By region');
@@ -1252,15 +1290,17 @@ const TG_COMMANDS = {
       if (byGrape) parts.push(byGrape);
       if (byRegion) parts.push(byRegion);
     }
-    parts.push('More: /stats value, collection, consumption, ratings');
+    parts.push('More: /stats collection, consumption, ratings · prices: /value');
     return { text: parts.join('\n\n') };
   } },
-  // "/value consumed pinot noir" (or "opened") does the same for the bottles you've opened.
-  value: { menu: true, help: 'What the cellar is worth, e.g. /value burgundy or /value consumed', run: function (q, recs, guest) {
+  // The one place for money: each wine's price, the total and price stats (mean, median, σ…),
+  // over valuePool_ (in the cellar + opened, never on order). "/value consumed pinot noir"
+  // (or "opened") does the same for only the bottles you've opened.
+  value: { menu: true, help: 'What your bottles cost, with price stats, e.g. /value burgundy or /value consumed', run: function (q, recs, guest) {
     if (isHidden_('price', !guest)) return { text: 'Prices are hidden.' };
     const m = /^(consumed|opened)\b\s*([\s\S]*)$/i.exec(q);
     const search = m ? m[2] : q;
-    const list = m ? consumedRecs_(guest) : recs;
+    const list = m ? consumedRecs_(guest) : valuePool_(recs, guest);
     return { text: valueText_(search ? searchRecs_(list, search) : list, search, !!m) };
   } },
   notes: { menu: true, help: 'Search your tasting notes, e.g. /notes corked', run: function (q, recs, guest) {
@@ -1287,15 +1327,35 @@ const TG_COMMANDS = {
   order: { menu: true, owner: true, help: 'Add a wine you\'ve ordered, e.g. /order 2019 rousseau gevrey / 150', run: function (q, recs, guest, chatId) {
     return typedDraft_('order', q, chatId, { status: 'On order' });
   } },
+  // "/watch 2019 rousseau gevrey / 180 @ wine connection": read like /add, saved to the Watchlist.
+  // The shop (after " @", up to a " /" or the end) is split off before Claude sees the text, like the price.
+  watch: { menu: true, owner: true, help: 'Keep an eye on a wine, e.g. /watch 2019 rousseau gevrey / 180 @ wine connection', run: function (q, recs, guest, chatId) {
+    const at = /(^|\s)@\s*([^@\/]*)/.exec(q);
+    const text = at ? q.slice(0, at.index) + ' ' + q.slice(at.index + at[0].length) : q;
+    return typedDraft_('watch', text.replace(/\s+/g, ' ').trim(), chatId, { watch: true, where: at ? trim_(at[2]) : '' });
+  } },
+  // Guests only (on their menu, not yours): a label photo from a guest does the same.
+  suggest: { menu: true, guestOnly: true, help: 'Suggest a wine for the cellar, e.g. /suggest 2019 rousseau gevrey, or send a photo of its label', run: function (q, recs, guest, chatId) {
+    if (!guest) return { text: 'That\'s for guests. To keep an eye on a wine yourself, use /watch.' };
+    if (!q) return { text: 'Type the wine after /suggest, e.g. /suggest 2019 rousseau gevrey, or send a photo of its label.' };
+    suggestWine_({ typed: q.slice(0, SUGGEST.maxText) }, chatId);
+  } },
+  watchlist: { menu: true, owner: true, help: 'Wines you\'re watching, with the lowest price seen, e.g. /watchlist burgundy', run: function (q) {
+    return { text: watchlistText_(q) };
+  } },
   add1: { menu: true, owner: true, help: 'Add another bottle of a wine', run: function (q, recs) {
     return pickBottle_('add1', q, recs, 'Which wine did you buy another bottle of?');
+  } },
+  guests: { menu: true, owner: true, help: 'Who can use the bot, with a button to remove each', run: function () {
+    return guestsView_();
   } },
   help: { menu: true, help: 'What I can do', run: function (q, recs, guest) {
     return { text: menuCommands_(guest).map(function (c) { return '/' + c + ' · ' + escH_(TG_COMMANDS[c].help); }).join('\n') +
       '\n\nOr just type a name to search.' +
-      (guest ? '' : ' Reminders arrive at ' + lookups_().settings.reminderHour + ':00 when something is due.' +
-        '\n📷 Send a photo of a label to add that bottle.' +
+      (guest ? '\n📷 Send a photo of a label to suggest that wine.' :' Reminders arrive at ' + lookups_().settings.reminderHour + ':00 when something is due.' +
+        '\n📷 Send a photo of a label to add that bottle, or tap 👀 on its draft to watch it instead.' +
         '\n\n<b>Tips</b>\n/add 2019 rousseau gevrey / 150 adds it with its price. /order does the same for a bottle on its way.' +
+        '\n/watch 2019 rousseau gevrey / 180 @ wine connection keeps an eye on it, with the lowest price you\'ve seen and where.' +
         '\nOn a draft, send 2028-2040, price 150, vintage 2019 or due friday 3pm. Several at once: vintage 2019, price 150') };
   } },
 };
@@ -1368,11 +1428,28 @@ function answerTelegram_(update, msg, chatId, guest, props) {
     // Acknowledge first: if this fails (e.g. a stale tap), the buttons must still be replaced below,
     // or a second tap could drink another bottle.
     try { telegramApi_('answerCallbackQuery', { callback_query_id: cb.id }); } catch (err) { Logger.log(String(err.message)); }
-    const un = /^unguest:(-?\d+)$/.exec(cb.data || '');
+    // Remove, from the join alert ("unguest:<id>") or the /guests list ("unguest:<id>:list",
+    // which redraws the list with who's left).
+    const un = /^unguest:(-?\d+)(:list)?$/.exec(cb.data || '');
     if (un) {
-      if (!guest) editGuests_(function (guests) { return guests.filter(function (g) { return String(g.id) !== un[1]; }); });
-      telegramApi_('editMessageText', { chat_id: chatId, message_id: msg.message_id,
-        text: guest ? 'Only the owner can remove guests.' : 'Removed. They can no longer use the bot.' });
+      let view = { text: 'Only the owner can remove guests.' };
+      if (!guest) {
+        let gone = null;
+        editGuests_(function (guests) {
+          return guests.filter(function (g) { if (String(g.id) !== un[1]) return true; gone = g; return false; });
+        });
+        const note = gone ? 'Removed ' + escH_(gone.name) + '. They can no longer use the bot.' : 'They were already removed.';
+        view = un[2] ? guestsView_(note) : { text: note };
+      }
+      const edit = { chat_id: chatId, message_id: msg.message_id, text: view.text, parse_mode: 'HTML' };
+      if (view.buttons) edit.reply_markup = { inline_keyboard: view.buttons };
+      telegramApi_('editMessageText', edit);
+      return true;
+    }
+    const sug = /^sug:(watch|no):(\w+)$/.exec(cb.data || '');
+    if (sug) {
+      telegramApi_('editMessageText', { chat_id: chatId, message_id: msg.message_id, parse_mode: 'HTML',
+        text: guest ? 'Only the owner can do that.' : suggestionTap_(sug[1], sug[2]) });
       return true;
     }
     const lbl = /^lbl:(\w+):(\w+)$/.exec(cb.data || '');
@@ -1399,8 +1476,8 @@ function answerTelegram_(update, msg, chatId, guest, props) {
 
   // A label photo starts a draft bottle; a reply to a draft changes it.
   if ((msg.photo && msg.photo.length) || (msg.document && /^image\//.test(msg.document.mime_type || ''))) {
-    if (guest) telegramSend_('⚠️ Only the owner can change the cellar.', null, chatId);
-    else if (!msg.photo) telegramSend_('Send it as a photo rather than a file, and I\'ll read the label.', null, chatId);
+    if (!msg.photo) telegramSend_('Send it as a photo rather than a file, and I\'ll read the label.', null, chatId);
+    else if (guest) suggestWine_({ fileId: pickPhoto_(msg.photo).file_id, hint: trim_(msg.caption || '').slice(0, SUGGEST.maxText) }, chatId);
     else labelFromPhoto_(msg, chatId);
     return true;
   }
@@ -1465,30 +1542,52 @@ function countLine_(w) {
   return (w.bottles || 1) + 'x ' + escH_(w.vintage || 'NV') + ' ' + escH_(w.producer) + ' ' + escH_(w.wine);
 }
 
-// /value: each wine with what it cost, and the total on the last line. Bottles without a price
-// are listed but left out of the total, and the total says how many. `opened`: Consumed bottles.
+// The bottles /value counts: in the cellar plus opened, never on order.
+function valuePool_(recs, guest) { return inCellar_(recs).concat(consumedRecs_(guest)); }
+
+// /value: each wine with what it cost, then the total, then price stats over the priced bottles
+// (from 2 of them). Bottles without a price are listed but left out of the total and the stats,
+// and the total says how many. `opened`: only Consumed bottles; otherwise valuePool_, where
+// opened ones (no status) are marked.
 function valueText_(recs, q, opened) {
   if (!recs.length) {
     return opened ? (q ? 'Nothing you\'ve opened matches “' + escH_(q) + '”.' : 'You haven\'t opened anything yet.')
-      : q ? 'Nothing in the cellar matches “' + escH_(q) + '”.' : 'The cellar is empty.';
+      : q ? 'Nothing in the cellar or opened matches “' + escH_(q) + '”.' : 'Nothing in the cellar or opened yet.';
   }
   const cur = escH_(lookups_().settings.currency);
-  let total = 0, bottles = 0, unpriced = 0;
+  const fmt = function (v) { return cur + money_(v); };
+  const priced = [];
+  let unpriced = 0;
   const lines = sortCellar_(recs).map(function (w) {
     const n = w.bottles || 1;
-    const priced = typeof w.price === 'number';
-    if (priced) { total += w.price * n; bottles += n; } else unpriced += n;
-    return countLine_(w) + ' · ' + (priced ? cur + money_(w.price * n) + (n > 1 ? ' (' + cur + money_(w.price) + ' each)' : '') : 'no price') +
-      (w.status === 'On order' ? ' (on order)' : '');
+    const hasPrice = typeof w.price === 'number';
+    if (hasPrice) priced.push({ v: w.price, n: n, w: w }); else unpriced += n;
+    return countLine_(w) + ' · ' + (hasPrice ? fmt(w.price * n) + (n > 1 ? ' (' + fmt(w.price) + ' each)' : '') : 'no price') +
+      (!opened && w.status !== 'In cellar' ? ' (opened)' : '');
   });
-  const title = (opened ? 'Opened bottles' : 'Cellar value') + (q ? ': “' + escH_(q) + '”' : '');
-  return '<b>' + title + '</b>\n' + lines.join('\n\n') +
-    '\n\n<b>Total: ' + cur + money_(total) + '</b> · ' + bottles + ' bottle' + (bottles === 1 ? '' : 's') +
-    (unpriced ? ' (' + unpriced + ' without a price, not counted)' : '');
+  const st = priced.length ? numStats_(priced) : { sum: 0, count: 0 };
+  const title = (opened ? 'Opened bottles' : 'Value: cellar + opened') + (q ? ': “' + escH_(q) + '”' : '');
+  const out = ['<b>Total: ' + fmt(st.sum) + '</b> · ' + st.count + ' bottle' + (st.count === 1 ? '' : 's') +
+    (unpriced ? ' (' + unpriced + ' without a price, not counted)' : '')];
+  if (st.count > 1) {
+    out.push('Mean: <b>' + fmt(st.mean) + '</b> · Median: <b>' + fmt(st.median) + '</b> · Mode: <b>' +
+      (st.modes ? st.modes.map(fmt).join(', ') : '— (all unique)') + '</b>');
+    out.push('Range: ' + fmt(st.min.v) + ' – ' + fmt(st.max.v));
+    out.push('Std dev (σ): <b>' + fmt(st.sd) + '</b>');
+    if (st.sd > 0) {
+      out.push('Expensive (+1σ): <b>' + fmt(st.mean + st.sd) + '</b> · Splurge (+2σ): <b>' + fmt(st.mean + 2 * st.sd) + '</b>');
+      // Your splurges: up to 5 wines at or above the Expensive line, dearest first, at their price a bottle.
+      const above = priced.filter(function (it) { return it.v >= st.mean + st.sd; })
+        .sort(function (a, b) { return b.v - a.v; }).slice(0, 5);
+      if (above.length) {
+        out.push('\n<b>Above +1σ</b>\n' + above.map(function (it) { return countLine_(it.w) + ' · ' + fmt(it.v) + (it.n > 1 ? ' each' : ''); }).join('\n'));
+      }
+    }
+  }
+  return '<b>' + title + '</b>\n' + lines.join('\n\n') + '\n\n' + out.join('\n');
 }
 
 const STATS_VIEWS = {
-  value: statsValue_,
   collection: statsCollection_,
   consumption: statsConsumption_,
   ratings: statsRatings_,
@@ -1551,74 +1650,6 @@ function breakdownLines_(recs, field, label, limit) {
   }).join('\n');
 }
 
-function priceSummaryBlock_(list, guest, sumLabel, withThresholds) {
-  if (isHidden_('price', !guest)) return '';
-  const priced = [];
-  list.forEach(function (w) {
-    if (typeof w.price === 'number') priced.push({ v: w.price, n: w.bottles || 1, w: w });
-  });
-  if (!priced.length) return '';
-  const st = numStats_(priced);
-  const cur = escH_(lookups_().settings.currency);
-  const fmt = function (v) { return cur + money_(v); };
-  const modeStr = st.modes ? st.modes.map(fmt).join(', ') : '— (all unique)';
-  const lines = [
-    sumLabel + ': <b>' + fmt(st.sum) + '</b> (' + st.count + ' priced)',
-    'Mean: <b>' + fmt(st.mean) + '</b> · Median: <b>' + fmt(st.median) + '</b> · Mode: <b>' + modeStr + '</b>',
-  ];
-  if (st.count > 1) {
-    lines.push('Std dev (σ): <b>' + fmt(st.sd) + '</b>');
-    if (withThresholds && st.sd > 0) {
-      lines.push('Expensive (+1σ): <b>' + fmt(st.mean + st.sd) + '</b> · Splurge (+2σ): <b>' + fmt(st.mean + 2 * st.sd) + '</b>');
-    }
-  }
-  return lines.join('\n');
-}
-
-function statsValue_(search, recs, guest) {
-  if (isHidden_('price', !guest)) return 'Prices are hidden.';
-  const pool = inCellar_(recs).concat(consumedRecs_(guest));
-  const list = search ? searchRecs_(pool, search) : pool;
-  const title = '<b>Value stats' + (search ? ': “' + escH_(search) + '”' : '') + '</b>';
-  if (!list.length) return title + '\n' + (search ? 'Nothing matches “' + escH_(search) + '”.' : 'No bottles in the cellar or consumed yet.');
-  const priced = [];
-  let unpriced = 0;
-  list.forEach(function (w) {
-    const n = w.bottles || 1;
-    if (typeof w.price === 'number') priced.push({ v: w.price, n: n, w: w });
-    else unpriced += n;
-  });
-  if (!priced.length) return title + '\nNo priced bottles' + (unpriced ? ' (' + unpriced + ' without a price)' : '') + '.';
-
-  const st = numStats_(priced);
-  const cur = escH_(lookups_().settings.currency);
-  const fmt = function (v) { return cur + money_(v); };
-  const modeStr = st.modes ? st.modes.map(fmt).join(', ') : '— (all unique)';
-  const lines = [
-    title,
-    '<b>' + st.count + '</b> priced bottle' + (st.count === 1 ? '' : 's') +
-      (unpriced ? ' (+' + unpriced + ' without a price)' : '') + ' · Total <b>' + fmt(st.sum) + '</b>',
-    'Mean: <b>' + fmt(st.mean) + '</b> · Median: <b>' + fmt(st.median) + '</b> · Mode: <b>' + modeStr + '</b>',
-    'Range: ' + fmt(st.min.v) + ' – ' + fmt(st.max.v) + ' (top: ' + bottleLine_(st.max.w, true) + ')',
-  ];
-  if (st.count > 1) {
-    lines.push('Std dev (σ): <b>' + fmt(st.sd) + '</b>');
-    if (st.sd > 0) {
-      const cut1 = st.mean + st.sd;
-      const cut2 = st.mean + 2 * st.sd;
-      lines.push('Expensive (+1σ): <b>' + fmt(cut1) + '</b> · Splurge (+2σ): <b>' + fmt(cut2) + '</b>');
-      const above = priced.filter(function (it) { return it.v >= cut1; })
-        .sort(function (a, b) { return b.v - a.v; });
-      if (above.length) {
-        lines.push('\n<b>Above +1σ</b>\n' + above.slice(0, 5).map(function (it) {
-          return countLine_(it.w) + ' · ' + fmt(it.v);
-        }).join('\n'));
-      }
-    }
-  }
-  return lines.join('\n');
-}
-
 function statsCollection_(search, recs) {
   const list = search ? searchRecs_(recs, search) : recs;
   const title = '<b>Collection stats' + (search ? ': “' + escH_(search) + '”' : '') + '</b>';
@@ -1659,9 +1690,6 @@ function statsConsumption_(search, recs, guest) {
   const title = '<b>Consumption stats' + (search ? ': “' + escH_(search) + '”' : '') + '</b>';
   if (!list.length) return title + '\n' + (search ? 'Nothing you\'ve opened matches “' + escH_(search) + '”.' : 'You haven\'t opened anything yet.');
   const parts = [title, '<b>' + list.length + '</b> bottle' + (list.length === 1 ? '' : 's') + ' opened'];
-
-  const priceBlock = priceSummaryBlock_(list, guest, 'Spent', false);
-  if (priceBlock) parts.push(priceBlock);
   const byColour = breakdownLines_(list, 'colour', 'By colour');
   const byGrape = breakdownLines_(list, 'grape', 'By grape');
   const byRegion = breakdownLines_(list, 'region', 'By region');
@@ -1833,9 +1861,10 @@ function readDraft_(d, model) {
 }
 
 // The one place a wine is identified, for the bot and the website alike. `src` is { typed } or
-// { photo: { media_type, data }, hint }. Returns the DRAFT_FIELDS plus `problem`: what went wrong,
-// or '' when the wine was identified.
-function identifyWine_(src, model) {
+// { photo: { media_type, data }, hint }. `who` is the guest asking ({ id, name }), or nothing for
+// you: it decides whose AI limit is used (claude_). Returns the DRAFT_FIELDS plus `problem`: what
+// went wrong, or '' when the wine was identified.
+function identifyWine_(src, model, who) {
   // What the owner typed goes inside <owner_text> tags, marked as data. < and > are dropped, so the
   // text can't close the tag and pass itself off as instructions.
   const tagged = function (s) { return '<owner_text>' + String(s).replace(/[<>]/g, '') + '</owner_text>'; };
@@ -1843,7 +1872,7 @@ function identifyWine_(src, model) {
     { type: 'image', source: { type: 'base64', media_type: src.photo.media_type, data: src.photo.data } },
     { type: 'text', text: src.hint ? 'A note from the owner about this bottle: ' + tagged(src.hint) : 'Read this label.' },
   ];
-  const got = readWine_(content, model);
+  const got = readWine_(content, model, who);
   // The answer is checked like anything else from outside: short fields, and a real year or none.
   const out = {};
   DRAFT_FIELDS.forEach(function (k) { out[k] = trim_(got[k] || '').slice(0, LABEL.maxField); });
@@ -1884,7 +1913,7 @@ function downloadPhoto_(fileId) {
 }
 
 // Works out the wine from a label photo, or from the owner's rough typing of its name.
-function readWine_(content, model) {
+function readWine_(content, model, who) {
   return claude_({
     model: model,
     // The examples deliberately avoid the sample bottles in dev/fake-gas.js (a test checks this).
@@ -1944,7 +1973,7 @@ function readWine_(content, model) {
     ].join('\n'),
     messages: [{ role: 'user', content: content }],
     schema: labelSchema_(),
-  });
+  }, who);
 }
 
 // The colours come from the Lists tab, like everywhere else.
@@ -2039,15 +2068,19 @@ function dueText_(w) {
 }
 
 // The row ✏️ Fix sends: one "field: value" line per field, mapped to where the draft keeps it.
-// status, arrival and due are only sent for a bottle on order, but a reply can set them on any draft.
+// status, arrival and due are only sent for a bottle on order, and where (the shop) only for a
+// /watch draft or one that has it, but a reply can set them on any draft. A /watch draft has no window.
 const ROW_FIELDS = { producer: 'producer', wine: 'wine', cuvee: 'cuvee', vintage: 'vintage', colour: 'colour',
-  grape: 'grape', region: 'region', window: 'window', notes: 'hint', price: 'price', status: 'status', arrival: 'arrival',
-  due: 'collectBy', time: 'collectTime' };
+  grape: 'grape', region: 'region', window: 'window', notes: 'hint', price: 'price', where: 'where', status: 'status',
+  arrival: 'arrival', due: 'collectBy', time: 'collectTime' };
 const ORDER_ROWS = ['status', 'arrival', 'due', 'time'];
 
 function draftRow_(d) {
-  return Object.keys(ROW_FIELDS).filter(function (k) { return isOrder_(d) || ORDER_ROWS.indexOf(k) < 0; })
-    .map(function (k) { const v = d[ROW_FIELDS[k]]; return k + ': ' + (v === null || v === undefined ? '' : v); }).join('\n');
+  return Object.keys(ROW_FIELDS).filter(function (k) {
+    if (ORDER_ROWS.indexOf(k) >= 0) return isOrder_(d);
+    if (k === 'where') return d.watch || !!d.where;
+    return !(k === 'window' && d.watch);
+  }).map(function (k) { const v = d[ROW_FIELDS[k]]; return k + ': ' + (v === null || v === undefined ? '' : v); }).join('\n');
 }
 
 // `value` spelt as in `values`, ignoring case, or an error naming the choices.
@@ -2058,7 +2091,7 @@ function oneOf_(values, value, label) {
 }
 
 // Other names you might type for a field.
-const ROW_ALIASES = { color: 'colour', note: 'notes', 'drinking window': 'window', drink: 'window' };
+const ROW_ALIASES = { color: 'colour', note: 'notes', 'drinking window': 'window', drink: 'window', shop: 'where' };
 const ROW_NAMES = Object.keys(ROW_FIELDS).concat(Object.keys(ROW_ALIASES))
   .sort(function (a, b) { return b.length - a.length; });
 
@@ -2115,18 +2148,24 @@ function wineField_(d) {
 }
 
 // One Claude request with `req.model`, whose answer must match `req.schema`. Returns the parsed answer.
-function claude_(req) {
+// `who`: the guest asking ({ id, name }), or nothing for you. Each call counts against a limit
+// before it's made: yours (Settings: aiDailyLimit, bot and website together), or the guest's own
+// (guestAiUse_), which never uses any of yours.
+function claude_(req, who) {
   const props = PropertiesService.getScriptProperties();
   const key = props.getProperty('ANTHROPIC_API_KEY');
   if (!key) throw new Error('I can\'t look up wines yet. Add ANTHROPIC_API_KEY under Project Settings → Script properties.');
-  // A daily cap on calls from the bot and the website together (Settings: aiDailyLimit).
-  let used = {};
-  try { used = JSON.parse(props.getProperty('AI_USES') || '{}'); } catch (err) { used = {}; }
   const today = today_();
-  const n = used.day === today ? used.n : 0;
-  const limit = lookups_().settings.aiDailyLimit;
-  if (n >= limit) throw new Error('That\'s the ' + limit + ' AI look-ups allowed today. It resets tomorrow (Settings: aiDailyLimit).');
-  props.setProperties({ AI_USES: JSON.stringify({ day: today, n: n + 1 }) });
+  if (who) {
+    guestAiUse_(who.id, today);
+  } else {
+    let used = {};
+    try { used = JSON.parse(props.getProperty('AI_USES') || '{}'); } catch (err) { used = {}; }
+    const n = used.day === today ? used.n : 0;
+    const limit = lookups_().settings.aiDailyLimit;
+    if (n >= limit) throw new Error('That\'s the ' + limit + ' AI look-ups allowed today. It resets tomorrow (Settings: aiDailyLimit).');
+    props.setProperties({ AI_USES: JSON.stringify({ day: today, n: n + 1 }) });
+  }
   const body = {
     model: req.model, max_tokens: LABEL.maxTokens, system: req.system, messages: req.messages,
     output_config: { effort: 'low', format: { type: 'json_schema', schema: req.schema } },
@@ -2159,6 +2198,111 @@ function claude_(req) {
   } catch (err) {
     throw new Error('Claude\'s answer didn\'t make sense.');
   }
+}
+
+// Counts one AI look-up for guest `id`, or throws (with err.limit set, so the guest is told why)
+// if it would go over their day or month, or the pool all guests share today (Settings:
+// guestAiDaily, guestAiMonthly, guestAiPoolDaily). Kept in the AI_GUEST_USES Script Property, with
+// only this month's guests in it: { day, pool, guests: { id: { day, d, month, m } } }.
+function guestAiUse_(id, today) {
+  const props = PropertiesService.getScriptProperties();
+  let u = {};
+  try { u = JSON.parse(props.getProperty('AI_GUEST_USES') || '{}'); } catch (err) { u = {}; }
+  const s = lookups_().settings;
+  const month = today.slice(0, 7);
+  const guests = {};
+  Object.keys(u.guests || {}).forEach(function (k) { if (u.guests[k].month === month) guests[k] = u.guests[k]; });
+  const g = guests[id] || { month: month, m: 0 };
+  const d = g.day === today ? g.d : 0;
+  const pool = u.day === today ? u.pool || 0 : 0;
+  const stop = function (text) { const err = new Error(text); err.limit = true; throw err; };
+  if (d >= s.guestAiDaily) stop('You\'ve used your ' + s.guestAiDaily + ' wine look-ups for today. You can send more tomorrow.');
+  if (g.m >= s.guestAiMonthly) {
+    stop('You\'ve used your ' + s.guestAiMonthly + ' wine look-ups for this month. You can send more on 1 ' +
+      'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[Number(month.slice(5)) % 12] + '.');
+  }
+  if (pool >= s.guestAiPoolDaily) stop('The bot has done all the look-ups it can for guests today. Try again tomorrow.');
+  guests[id] = { day: today, d: d + 1, month: month, m: g.m + 1 };
+  props.setProperties({ AI_GUEST_USES: JSON.stringify({ day: today, pool: pool + 1, guests: guests }) });
+}
+
+/* Guest suggestions: /suggest or a guest's label photo */
+
+// One AI look-up on the guest's own limits, then a reply that never gives away anything private:
+// a wine they can already see in the cellar gets "already in the cellar" (or "on its way");
+// anything else, whether new, one of your hidden bottles or one on your Watchlist, gets the same
+// thanks. Only wines not in the cellar come to you, with 👀 Watch / ❌ Ignore. They're kept in
+// TG_SUGGESTIONS, apart from your drafts, so one can't push out or take over a draft of yours.
+const SUGGEST = { maxKept: 20, maxText: 200 };
+
+function suggestWine_(src, chatId) {
+  if (!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')) {
+    telegramSend_('Suggestions aren\'t switched on yet.', null, chatId);
+    return;
+  }
+  const me = telegramGuests_().filter(function (g) { return String(g.id) === chatId; })[0] || { id: chatId, name: 'A guest' };
+  let got;
+  try {
+    if (src.fileId) src = { photo: downloadPhoto_(src.fileId), hint: src.hint };
+    got = identifyWine_(src, LABEL.reader, { id: chatId, name: me.name });
+  } catch (err) {
+    Logger.log('Suggestion from ' + chatId + ' failed: ' + botError_(err));
+    telegramSend_('⚠️ ' + (err.limit ? escH_(err.message) : 'I couldn\'t look that up just now. Try again later.'), null, chatId);
+    return;
+  }
+  if (got.problem) {
+    telegramSend_('🤔 ' + escH_(got.problem) + ' Try ' + (src.typed ? 'typing it differently.' : 'a clearer photo.'), null, chatId);
+    return;
+  }
+  const w = { producer: got.producer, wine: wineField_(got), vintage: got.vintage, colour: got.colour, grape: got.grape, region: got.region };
+  const line = bottleLine_(w, true);
+  const key = wineKey_(w);
+  const inCellar = readRows_(table_('Cellar')).filter(function (r) { return wineKey_(r.rec) === key; })
+    .map(function (r) { return r.rec; });
+  const seen = inCellar.filter(function (r) { return !r.hidden; })[0];
+  if (seen) {
+    telegramSend_('🍷 ' + line + (seen.status === 'On order' ? ' is already on its way.' : ' is already in the cellar.'), null, chatId);
+    return;
+  }
+  telegramSend_('🍷 ' + line + '\nThanks! I\'ve passed it on.', null, chatId);
+  if (inCellar.length) return;  // one of your hidden bottles: same thanks, nothing to ask you
+  const id = newId_().slice(0, 8);
+  const watching = readRows_(table_('Watchlist')).some(function (r) { return wineKey_(r.rec) === key; });
+  editSuggestions_(function (all) { all[id] = Object.assign({ by: me.name, saved: timestamp_() }, w); });
+  telegramSend_('💡 <b>' + escH_(me.name) + '</b> suggested:\n🍷 ' + line +
+    ([w.colour, w.grape, w.region].filter(Boolean).length ? '\n' + escH_([w.colour, w.grape, w.region].filter(Boolean).join(' · ')) : '') +
+    (watching ? '\n<i>Already on your watchlist.</i>' : ''),
+    [[{ text: '👀 Watch', callback_data: 'sug:watch:' + id }, { text: '❌ Ignore', callback_data: 'sug:no:' + id }]]);
+}
+
+function suggestions_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('TG_SUGGESTIONS') || '{}'); } catch (err) { return {}; }
+}
+
+// Changes the stored suggestions under the lock, keeping the newest SUGGEST.maxKept.
+function editSuggestions_(change) {
+  withLock_(function () {
+    const all = suggestions_();
+    change(all);
+    const keep = {};
+    Object.keys(all).sort(function (a, b) { return String(all[b].saved).localeCompare(String(all[a].saved)); })
+      .slice(0, SUGGEST.maxKept).forEach(function (k) { keep[k] = all[k]; });
+    PropertiesService.getScriptProperties().setProperties({ TG_SUGGESTIONS: JSON.stringify(keep) });
+  });
+}
+
+// Your tap on a suggestion: 👀 Watch puts it on the Watchlist (suggestedBy), ❌ Ignore drops it.
+function suggestionTap_(act, id) {
+  const s = suggestions_()[id];
+  if (!s) return 'That suggestion has expired.';
+  editSuggestions_(function (all) { delete all[id]; });
+  const line = bottleLine_(s, true);
+  if (act === 'no') return 'Ignored ' + escH_(s.by) + '\'s suggestion of ' + line + '.';
+  const res = withLock_(function () {
+    return watchWine_({ producer: s.producer, wine: s.wine, vintage: s.vintage, colour: s.colour, grape: s.grape,
+      region: s.region, suggestedBy: s.by });
+  });
+  return watchText_(res) + ' Suggested by ' + escH_(s.by) + '.';
 }
 
 /* Drafts waiting for a tap */
@@ -2221,28 +2365,36 @@ function draftView_(d) {
   }
   // Every field, named as you'd type it to change it ("region rhône"); empty ones are left blank.
   const order = isOrder_(d);
+  const watch = !!d.watch;  // a /watch draft: no window, and 👀 Watch instead of ✅ Add
   const blank = function (v) { return v === null || v === undefined || v === ''; };
   const field = function (icon, name, v) { return icon + ' ' + name + ': ' + (blank(v) ? '' : v); };
   const lines = ['🍷 <b>' + escH_(d.vintage || 'NV') + '</b> ' + escH_(d.producer) + ' · <i>' + escH_(wineField_(d)) + '</i>'];
   if (order) lines.push('📦 <u>On order</u>');
+  if (watch) lines.push('👀 <u>For your watchlist</u>');
   lines.push('',
     field('🎨', 'Colour', escH_(d.colour || '')),
     field('🍇', 'Grape', escH_(d.grape || '')),
-    field('🗺️', 'Region', escH_(d.region || '')),
-    field('🗓️', 'Window', d.window ? escH_(d.window) + (order ? ' <i>(shows once it arrives)</i>' : '') : ''),
-    field('💰', 'Price', blank(d.price) ? '' : escH_(lookups_().settings.currency) + money_(d.price)),
-    field('📝', 'Notes', escH_(d.hint || '')));
+    field('🗺️', 'Region', escH_(d.region || '')));
+  if (!watch) lines.push(field('🗓️', 'Window', d.window ? escH_(d.window) + (order ? ' <i>(shows once it arrives)</i>' : '') : ''));
+  lines.push(field('💰', 'Price', blank(d.price) ? '' : escH_(lookups_().settings.currency) + money_(d.price)));
+  if (watch || d.where) lines.push(field('📍', 'Where', escH_(d.where || '')));
+  lines.push(field('📝', 'Notes', escH_(d.hint || '')));
   if (order) {
     lines.push(
       field(d.arrival === 'Delivery' ? '🚚' : '📦', 'Arrival', escH_(d.arrival || '')),
       field('📅', 'Due', d.collectBy ? niceDate_(d.collectBy) : ''),
       field('🕒', 'Time', escH_(d.collectTime || '')));
   }
+  if (watch) {
+    lines.push('', 'Tap 👀 to watch it. To change something, reply with it, e.g. <i>price 150</i> or <i>where Wine Connection</i>, or tap ✏️ Fix.');
+    return { text: lines.join('\n'), buttons: [[btn('watch', '👀 Watch'), btn('fix', '✏️ Fix')], [retry, btn('no', '❌ Cancel')]] };
+  }
   const howArrives = order && !d.arrival;  // an order still missing collect or delivery
   lines.push('', howArrives ? 'Collecting it or having it delivered? Tap 📦 or 🚚. Or tap ✅ to add it as it is.'
     : 'Tap ✅ to add it. To change something, reply with it, e.g. <i>2028-2040</i> or <i>price 150</i>, or tap ✏️ Fix.');
   const buttons = [[btn('ok', '✅ Add'), btn('fix', '✏️ Fix')], [retry, btn('no', '❌ Cancel')]];
   if (howArrives) buttons.splice(1, 0, [btn('collect', '📦 Collect'), btn('deliver', '🚚 Delivery')]);
+  else if (!order) buttons.splice(1, 0, [btn('watch', '👀 Watch instead')]);  // a photo or /add: you may only want to watch it
   return { text: lines.join('\n'), buttons: buttons };
 }
 
@@ -2261,6 +2413,15 @@ const DRAFT_ACTIONS = {
     const line = bottleLine_({ vintage: d.vintage, producer: d.producer, wine: wineField_(d) }, true);
     edit(res.merged ? '➕ ' + line + ' now ×' + res.bottles : '✅ Added ' + line + (isOrder_(d) ? ' as on order.' : ' to the cellar.'));
   },
+  watch: function (d, edit) {
+    const w = draftWine_(d);
+    const res = withLock_(function () {
+      return watchWine_({ producer: w.producer, wine: w.wine, vintage: w.vintage, colour: w.colour, grape: w.grape,
+        region: w.region, price: w.price, where: d.where, notes: w.notes });
+    });
+    dropDraft_(d.id);
+    edit(watchText_(res));
+  },
   no: function (d, edit) {
     dropDraft_(d.id);
     edit('Cancelled. Nothing was added.');
@@ -2277,6 +2438,63 @@ const DRAFT_ACTIONS = {
     showDraft_(d);
   },
 };
+
+/* Watchlist: wines you're keeping an eye on, with the lowest price seen */
+
+// Adds a wine to the Watchlist tab, or, if it's already there (same wineKey_), keeps one row:
+// a lower price replaces the lowest (with where and when), blanks are filled in, nothing else
+// changes. Call under withLock_. Returns { rec, added, lower, was }.
+function watchWine_(input) {
+  const rec = clean_('Watchlist', input, false);
+  const t = table_('Watchlist');
+  const key = wineKey_(rec);
+  const match = readRows_(t).filter(function (r) { return wineKey_(r.rec) === key; })[0];
+  const now = timestamp_();
+  const priced = typeof rec.price === 'number';
+  if (!match) {
+    const full = Object.assign({}, rec, { id: newId_(), seen: today_(), created: now, updated: now });
+    appendRow_(t, encode_(t, full));
+    return { rec: full, added: true };
+  }
+  const was = match.rec;
+  const lower = priced && (typeof was.price !== 'number' || rec.price < was.price);
+  const next = Object.assign({}, was, { updated: now });
+  ['colour', 'grape', 'region', 'notes', 'suggestedBy'].forEach(function (f) { if (isBlank_(next[f]) && !isBlank_(rec[f])) next[f] = rec[f]; });
+  if (lower) Object.assign(next, { price: rec.price, where: rec.where || null, seen: today_() });
+  writeRow_(t, match.row, encode_(t, next, match.cells));
+  return { rec: next, added: false, lower: lower, was: was };
+}
+
+// "S$150 at Crush" (or just the price, or just the shop, or '').
+function seenAt_(w) {
+  const price = typeof w.price === 'number' ? escH_(lookups_().settings.currency) + money_(w.price) : '';
+  return [price, w.where ? escH_(w.where) : ''].filter(Boolean).join(price ? ' at ' : '');
+}
+
+// What 👀 Watch replies, from watchWine_'s result.
+function watchText_(res) {
+  const line = bottleLine_(res.rec, true);
+  const now = seenAt_(res.rec);
+  if (res.added) return '👀 Watching ' + line + (now ? ' · ' + now : '') + '.';
+  if (res.lower) return '👀 New lowest for ' + line + ': ' + now + (seenAt_(res.was) ? ' (was ' + seenAt_(res.was) + ')' : '') + '.';
+  return '👀 Already watching ' + line + '.' +
+    (now ? ' The lowest is still ' + now + (res.rec.seen ? ', seen ' + niceDate_(res.rec.seen) : '') + '.' : '');
+}
+
+// /watchlist: each wine with its lowest price, where and when, and its notes; a search narrows it.
+function watchlistText_(q) {
+  const all = readRows_(table_('Watchlist')).map(function (r) { return r.rec; });
+  const recs = q ? searchRecs_(all, q) : sortCellar_(all);
+  if (!recs.length) {
+    return q ? 'Nothing on your watchlist matches “' + escH_(q) + '”.'
+      : 'Nothing on your watchlist yet. Add one with /watch 2019 rousseau gevrey / 180 @ wine connection, or tap 👀 on a label draft.';
+  }
+  return '<b>Watchlist' + (q ? ': “' + escH_(q) + '”' : '') + '</b>\n' + recs.map(function (w) {
+    const at = seenAt_(w);
+    return bottleLine_(w, true) + (at ? ' · ' + at + (w.seen ? ', ' + niceDate_(w.seen) : '') : '') +
+      (w.suggestedBy ? ' · suggested by ' + escH_(w.suggestedBy) : '') + (w.notes ? '\n<i>' + escH_(w.notes) + '</i>' : '');
+  }).join('\n\n');
+}
 
 // 📦 Collect or 🚚 Delivery on an /order draft: how it arrives, then the due date is asked for.
 function arrivalTap_(how) {

@@ -345,8 +345,8 @@ test('guests: join with the phrase, look-ups only, hidden bottles stay hidden', 
   assert.ok(!guestList.includes(hiddenOne.wine), 'hidden bottle not listed for a guest');
   assert.ok(sent(say('/cellar')).includes(hiddenOne.wine), 'you still see it');
   assert.match(sent(say(hiddenOne.producer + ' ' + hiddenOne.wine, GUEST)), /^Nothing in the cellar matches/, 'or found by search');
-  assert.doesNotMatch(sent(say('/stats', GUEST)), /S\$809/, 'its price is left out of the value');
-  assert.match(sent(say('/stats')), /S\$809/);
+  assert.match(sent(say('/stats', GUEST)), /<b>3<\/b> in the cellar/, 'it is left out of the counts');
+  assert.match(sent(say('/stats')), /<b>4<\/b> in the cellar/);
 
   // No changes, no buttons.
   for (const cmd of ['/opened', '/arrived', '/add1']) {
@@ -452,23 +452,31 @@ test('/notes searches only the tasting notes of opened bottles, newest first; gu
   assert.match(sent(say('/notes corked')), /Tasting notes with “corked”/, 'owner still sees notes');
 });
 
-test('/value lists each wine with its price and the total last; searches; guests follow price visibility', () => {
+test('/value lists each wine with its price, then the total and price stats; searches; guests follow price visibility', () => {
   const { say, sent, ok, gas } = freshBot();
+  // In cellar + opened, never On order. Sample prices: 150, 140, 152, 313 in the cellar, 88 opened.
   const text = sent(say('/value'));
-  assert.match(text, /^<b>Cellar value<\/b>\n1x 2022 Leflaive Bourgogne Blanc · S\$150\n\n/);
-  assert.match(text, /1x 2023 A F Gros Moulin-à-Vent · S\$54 \(on order\)/);
-  assert.match(text, /\n\n<b>Total: S\$809<\/b> · 5 bottles$/);
+  assert.match(text, /^<b>Value: cellar \+ opened<\/b>\n1x 2022 Leflaive Bourgogne Blanc · S\$150\n\n/);
+  assert.match(text, /1x 2024 Penfolds Bin 128 · S\$88 \(opened\)/);
+  assert.doesNotMatch(text, /Moulin-à-Vent|on order/, 'orders are left out');
+  assert.match(text, /\n\n<b>Total: S\$843<\/b> · 5 bottles\n/);
+  assert.match(text, /\nMean: <b>S\$169<\/b> · Median: <b>S\$150<\/b> · Mode: <b>— \(all unique\)<\/b>\nRange: S\$88 – S\$313\nStd dev \(σ\): <b>S\$76<\/b>\nExpensive \(\+1σ\): <b>S\$244<\/b> · Splurge \(\+2σ\): <b>S\$320<\/b>\n\n/);
+  // Then up to 5 bottles at or above the Expensive line, dearest first, at their price per bottle.
+  assert.match(text, /\n\n<b>Above \+1σ<\/b>\n1x 2020 Coudray-Bizot Vosne-Romanée 1er Cru La Croix Rameau · S\$313$/);
+  assert.equal(sent(say('/stats value')), text, '/stats value is an alias for /value');
 
   const jadot = ok('list').cellar.find(w => w.producer === 'Jadot');
   ok('update', { id: jadot.id, wine: { bottles: 2 } });
   const duroche = ok('list').cellar.find(w => w.producer === 'Duroche');
   ok('update', { id: duroche.id, wine: { price: null } });
   const red = sent(say('/value pinot 2018'));
-  assert.match(red, /^<b>Cellar value: “pinot 2018”<\/b>\n/);
+  assert.match(red, /^<b>Value: cellar \+ opened: “pinot 2018”<\/b>\n/);
   assert.match(red, /2x 2018 Jadot Gevrey-Chambertin · S\$280 \(S\$140 each\)/);
   assert.match(red, /1x 2018 Duroche Vosne-Romanée · no price/);
-  assert.match(red, /<b>Total: S\$280<\/b> · 2 bottles \(1 without a price, not counted\)$/);
-  assert.match(sent(say('/value champagne')), /Nothing in the cellar matches “champagne”/);
+  assert.match(red, /<b>Total: S\$280<\/b> · 2 bottles \(1 without a price, not counted\)\nMean: <b>S\$140<\/b> · Median: <b>S\$140<\/b> · Mode: <b>S\$140<\/b>\nRange: S\$140 – S\$140\nStd dev \(σ\): <b>S\$0<\/b>$/,
+    'stats cover the search; no thresholds when every price is the same');
+  assert.match(sent(say('/value champagne')), /Nothing in the cellar or opened matches “champagne”/);
+  assert.match(sent(say('/value moulin')), /Nothing in the cellar or opened matches “moulin”/, 'an order alone matches nothing');
 
   // The bottles you've opened, with or without a search.
   const leflaive = ok('list').cellar.find(w => w.producer === 'Leflaive');
@@ -476,10 +484,11 @@ test('/value lists each wine with its price and the total last; searches; guests
   const drunk = sent(say('/value consumed'));
   assert.match(drunk, /^<b>Opened bottles<\/b>\n/);
   assert.match(drunk, /1x 2024 Penfolds Bin 128 · S\$88/);
-  assert.match(drunk, /<b>Total: S\$238<\/b> · 2 bottles$/);
+  assert.match(drunk, /<b>Total: S\$238<\/b> · 2 bottles\nMean: <b>S\$119<\/b>/);
   assert.doesNotMatch(drunk, /Jadot/, 'not the cellar');
   const chard = sent(say('/value Opened chardonnay'));
-  assert.match(chard, /^<b>Opened bottles: “chardonnay”<\/b>\n1x 2022 Leflaive Bourgogne Blanc · S\$150\n\n<b>Total: S\$150<\/b> · 1 bottle$/);
+  assert.match(chard, /^<b>Opened bottles: “chardonnay”<\/b>\n1x 2022 Leflaive Bourgogne Blanc · S\$150\n\n<b>Total: S\$150<\/b> · 1 bottle$/,
+    'no stats for a single bottle');
   assert.match(sent(say('/value consumed pinot noir')), /Nothing you've opened matches “pinot noir”/);
 
   // Price is hidden by default: guests are refused, and allowed once price is unhidden.
@@ -488,7 +497,7 @@ test('/value lists each wine with its price and the total last; searches; guests
   assert.match(guest, /Prices are hidden/);
   assert.doesNotMatch(guest, /S\$/);
   ok('visibility', { hide: [] });
-  assert.match(sent(say('/value', '555')), /Cellar value/);
+  assert.match(sent(say('/value', '555')), /Value: cellar \+ opened/);
 });
 
 test('/search is off the menu; guests see look-up commands including /value and /notes', () => {
@@ -503,6 +512,8 @@ test('/search is off the menu; guests see look-up commands including /value and 
   assert.ok(names(mine).includes('value') && names(mine).includes('notes'));
   assert.ok(names(everyone).includes('value') && names(everyone).includes('notes'));
   assert.ok(!names(everyone).includes('opened'));
+  for (const c of ['guests', 'watch', 'watchlist']) assert.ok(names(mine).includes(c) && !names(everyone).includes(c), `/${c} is only on your menu`);
+  assert.ok(names(everyone).includes('suggest') && !names(mine).includes('suggest'), '/suggest is only on the guests\' menu');
 });
 
 test('bottles on order show no drinking window, and aren\'t in /ready, /closing or window reminders', () => {
@@ -523,10 +534,10 @@ test('bottles on order show no drinking window, and aren\'t in /ready, /closing 
 test('/stats, /incoming (and the old /onorder) and /help answer', () => {
   const { say, sent } = freshBot();
   const st = sent(say('/stats'));
-  assert.match(st, /<b>4<\/b> in the cellar\n<b>1<\/b> on order\n<b>1<\/b> consumed\n<b>S\$809<\/b> on the shelf/);
-  assert.match(st, /Spent: <b>S\$843<\/b> \(5 priced\)/);
-  assert.match(st, /Mean: <b>S\$169<\/b> · Median: <b>S\$150<\/b>/);
+  assert.match(st, /^<b>4<\/b> in the cellar\n<b>1<\/b> on order\n<b>1<\/b> consumed\n\n/);
   assert.match(st, /By colour[\s\S]*By grape[\s\S]*By region/);
+  assert.doesNotMatch(st, /S\$|Spent|Mean|on the shelf/, 'prices are only in /value');
+  assert.match(st, /More: \/stats collection, consumption, ratings · prices: \/value$/);
   assert.match(sent(say('/onorder')), /A F Gros/, 'the old name still works');
   assert.match(sent(say('/incoming')), /A F Gros[\s\S]*Grand Cru, collect Fri 27 Nov/);
   assert.match(sent(say('/help')), /\/opened[\s\S]*Tips[\s\S]*price 150/);
@@ -537,7 +548,9 @@ test('guests follow Settings visibility in /stats, /incoming, /stats subcommands
   gas.PropertiesService.getScriptProperties().setProperties({ TELEGRAM_GUESTS: JSON.stringify([{ id: '555', name: 'Sam' }]) });
   ok('visibility', { hide: ['price', 'storage', 'order'] });
 
-  assert.match(sent(say('/stats', '555')), /<b>\*\*<\/b> on the shelf/);
+  const st = sent(say('/stats', '555'));
+  assert.match(st, /<b>4<\/b> in the cellar/, '/stats has no prices, so guests get all of it');
+  assert.doesNotMatch(st, /\*\*/);
   assert.match(sent(say('/stats value', '555')), /Prices are hidden/);
   const inc = sent(say('/incoming', '555'));
   assert.match(inc, /A F Gros/);
@@ -547,24 +560,10 @@ test('guests follow Settings visibility in /stats, /incoming, /stats subcommands
   assert.doesNotMatch(cons, /Spent:/);
 });
 
-test('/stats subcommands: value, collection, consumption, ratings', () => {
+test('/stats subcommands: collection, consumption, ratings (prices are in /value)', () => {
   const { say, sent, ok } = freshBot();
-  // Sample bottles: In cellar (150, 140, 145, 320), Consumed (88), On order (54 - ignored by /stats value).
-  const val = sent(say('/stats value'));
-  assert.match(val, /<b>Value stats<\/b>/);
-  assert.match(val, /<b>5<\/b> priced bottles · Total <b>S\$843<\/b>/);
-  assert.match(val, /Mean: <b>S\$169<\/b> · Median: <b>S\$150<\/b> · Mode: <b>— \(all unique\)<\/b>/);
-  assert.match(val, /Std dev \(σ\): <b>S\$76<\/b>/);
-  assert.match(val, /Expensive \(\+1σ\): <b>S\$244<\/b>/);
-  assert.match(val, /Above \+1σ[\s\S]*Coudray-Bizot/);
-  assert.doesNotMatch(val, /A F Gros/, 'on order is excluded from /stats value');
-
-  // Search narrows /stats value, and repeated prices produce a mode.
   const jadot = ok('list').cellar.find(w => w.producer === 'Jadot');
   ok('update', { id: jadot.id, wine: { bottles: 2 } });
-  const burgVal = sent(say('/stats value burgundy'));
-  assert.match(burgVal, /<b>Value stats: “burgundy”<\/b>/);
-  assert.match(burgVal, /Mode: <b>S\$140<\/b>/);
 
   const col = sent(say('/stats collection'));
   assert.match(col, /<b>Collection stats<\/b>/);
@@ -576,7 +575,7 @@ test('/stats subcommands: value, collection, consumption, ratings', () => {
   const cons = sent(say('/stats consumption'));
   assert.match(cons, /<b>Consumption stats<\/b>/);
   assert.match(cons, /<b>1<\/b> bottle opened/);
-  assert.match(cons, /Spent: <b>S\$88<\/b>/);
+  assert.doesNotMatch(cons, /S\$|Spent/);
 
   const penfolds = ok('list').consumed.find(w => w.producer === 'Penfolds');
   ok('update', { id: penfolds.id, wine: { rating: 8.5 } });
@@ -838,13 +837,15 @@ function labelBot({ keys = true } = {}) {
   c.photo = (caption, chat) => c.post({ update_id: ++updateId, message: { ...from(chat), caption,
     photo: [{ file_id: 'small', width: 90, height: 120 }, { file_id: 'big', width: 960, height: 1280 }] } });
   c.reply = (to, text) => c.post({ update_id: ++updateId, message: { ...from(), text, reply_to_message: { message_id: to } } });
+  // Same update numbering as press and reply, so a command sent after a tap isn't skipped as old.
+  c.say = (text, chat) => c.post({ update_id: ++updateId, message: { message_id: 1, chat: { id: Number(chat || CHAT) }, text } });
   c.press = (data, onMessage, chat) => c.post({ update_id: ++updateId,
     callback_query: { id: 'cb', data, message: { message_id: onMessage, chat: { id: Number(chat || CHAT) } } } });
   c.calls = (calls, method) => calls.filter(f => f.method === method);
   c.lastMessageId = () => messageId;
   // The draft's buttons by action, as { Add: 'lbl:ok:…', … }, their labels, and the id of the
   // message they sit on.
-  const ACTION = { ok: 'Add', fix: 'Fix', retry: 'Retry', no: 'Cancel', collect: 'Collect', deliver: 'Delivery' };
+  const ACTION = { ok: 'Add', fix: 'Fix', watch: 'Watch', retry: 'Retry', no: 'Cancel', collect: 'Collect', deliver: 'Delivery' };
   c.draft = calls => {
     const shown = calls.filter(f => f.payload.reply_markup && f.payload.reply_markup.inline_keyboard).at(-1);
     const map = {};
@@ -885,7 +886,7 @@ test('a label photo becomes a draft with one Claude call, and ✅ Add puts it in
   assert.doesNotMatch(draft.text, /On order|Arrival|Due|Time/, 'order fields only on orders');
   assert.equal(c.calls(calls, 'sendMessage').filter(m => m.payload.reply_markup && m.payload.reply_markup.force_reply).length, 0,
     'no drinking-window question');
-  assert.deepEqual(Object.keys(draft.buttons), ['Add', 'Fix', 'Retry', 'Cancel'], 'no order buttons: /order is for orders');
+  assert.deepEqual(Object.keys(draft.buttons), ['Add', 'Fix', 'Watch', 'Retry', 'Cancel'], 'no order buttons: /order is for orders');
   assert.equal(draft.labels.Retry, '🔁 Retry with Sonnet');
   assert.equal(c.ok('list').cellar.length, 5, 'nothing is added before you tap');
 
@@ -1008,7 +1009,7 @@ test('/add looks a wine up by name with Haiku, and works like a photo draft', ()
 
   const draft = c.draft(calls);
   assert.match(draft.text, /<b>2022<\/b> Domaine Leflaive · <i>Bourgogne Blanc<\/i>\n\n🎨 Colour: White\n🍇 Grape: Chardonnay\n🗺️ Region: Burgundy\n🗓️ Window: /);
-  assert.deepEqual(Object.keys(draft.buttons), ['Add', 'Fix', 'Retry', 'Cancel'], 'no order buttons: /order is for orders');
+  assert.deepEqual(Object.keys(draft.buttons), ['Add', 'Fix', 'Watch', 'Retry', 'Cancel'], 'no order buttons: /order is for orders');
   assert.equal(draft.labels.Retry, '🔁 Retry with Sonnet');
 
   // Nothing is asked; replying to the draft with the window is free.
@@ -1070,16 +1071,16 @@ test('/order adds a bottle on order: collect or delivery, then the due date, no 
   assert.equal(ask.payload.reply_markup.force_reply, true);
 
   // The date (and a time with it) is free; a window can still be sent, and is kept for when it arrives.
-  const withDate = c.draft(c.reply(c.lastMessageId(), '2026-12-05 3pm'));
-  assert.match(withDate.text, /📅 Due: 5 Dec 2026\n🕒 Time: 15:00/);
+  const withDate = c.draft(c.reply(c.lastMessageId(), '2099-12-05 3pm'));
+  assert.match(withDate.text, /📅 Due: 5 Dec 2099\n🕒 Time: 15:00/);
   const windowed = c.draft(c.reply(withDate.messageId, '2027-2040'));
   assert.match(windowed.text, /Window: 2027–2040 <i>\(shows once it arrives\)<\/i>/);
 
   // ✏️ Fix includes status, arrival and due for an order, and they can be changed.
   const fix = c.calls(c.press(windowed.buttons.Fix, windowed.messageId), 'sendMessage')[0];
-  assert.match(fix.payload.text, /notes: \nprice: 150\nstatus: On order\narrival: Delivery\ndue: 2026-12-05\ntime: 15:00<\/pre>/);
-  const changed = c.draft(c.reply(c.lastMessageId(), 'arrival: collect\ndue: 2026-12-09\ntime: 9:30am'));
-  assert.match(changed.text, /📦 Arrival: Collect\n📅 Due: 9 Dec 2026\n🕒 Time: 09:30/);
+  assert.match(fix.payload.text, /notes: \nprice: 150\nstatus: On order\narrival: Delivery\ndue: 2099-12-05\ntime: 15:00<\/pre>/);
+  const changed = c.draft(c.reply(c.lastMessageId(), 'arrival: collect\ndue: 2099-12-09\ntime: 9:30am'));
+  assert.match(changed.text, /📦 Arrival: Collect\n📅 Due: 9 Dec 2099\n🕒 Time: 09:30/);
   assert.match(c.sent(c.reply(changed.messageId, 'due: 2020-01-01')), /1 Jan 2020 has already passed/);
   assert.match(c.sent(c.reply(changed.messageId, '2020-01-01')), /1 Jan 2020 has already passed/);
   assert.match(c.sent(c.reply(changed.messageId, 'time: 25pm')), /time should look like 3pm or 15:00/);
@@ -1089,7 +1090,7 @@ test('/order adds a bottle on order: collect or delivery, then the due date, no 
   assert.match(c.sent(c.press(changed.buttons.Add, changed.messageId)), /Added .*Rousseau.* as on order/);
   const added = c.byName(c.ok('list').cellar, 'Domaine Rousseau')[0];
   assert.deepEqual([added.status, added.arrival, added.collectBy, added.collectTime, added.window, added.price],
-    ['On order', 'Collect', '2026-12-09', '09:30', '2027–2040', 150]);
+    ['On order', 'Collect', '2099-12-09', '09:30', '2027–2040', 150]);
 });
 
 test('/add always goes to the cellar', () => {
@@ -1098,6 +1099,174 @@ test('/add always goes to the cellar', () => {
   assert.doesNotMatch(draft.text, /On order|📦|🚚/);
   assert.match(c.sent(c.press(draft.buttons.Add, draft.messageId)), /to the cellar/);
   assert.equal(c.byName(c.ok('list').cellar, 'Domaine Duroché')[0].status, 'In cellar');
+});
+
+test('/watch reads the wine like /add; the price and shop stay out of Claude; 👀 Watch saves it to the Watchlist, keeping the lowest price', () => {
+  const c = labelBot();
+  assert.match(c.sent(c.say('/watchlist')), /^Nothing on your watchlist yet\. Add one with \/watch/);
+  assert.match(c.sent(c.say('/watch')), /Type the wine after \/watch/);
+
+  const calls = c.say('/watch duroche gevrey 2019 / S$180 @ Wine Connection');
+  const ai = c.calls(calls, 'anthropic');
+  assert.equal(ai.length, 1);
+  assert.deepEqual(ai[0].payload.messages[0].content,
+    [{ type: 'text', text: 'The owner typed: <owner_text>duroche gevrey 2019</owner_text>' }]);
+  const draft = c.draft(calls);
+  assert.match(draft.text, /\n👀 <u>For your watchlist<\/u>\n/);
+  assert.match(draft.text, /💰 Price: S\$180\n📍 Where: Wine Connection\n📝 Notes: \n/);
+  assert.doesNotMatch(draft.text, /Window/);
+  assert.match(draft.text, /Tap 👀 to watch it\./);
+  assert.deepEqual(Object.keys(draft.buttons), ['Watch', 'Fix', 'Retry', 'Cancel']);
+  assert.equal(draft.labels.Watch, '👀 Watch');
+  const fix = c.calls(c.press(draft.buttons.Fix, draft.messageId), 'sendMessage')[0];
+  assert.match(fix.payload.text, /region: Burgundy\nnotes: \nprice: 180\nwhere: Wine Connection<\/pre>/, 'no window or order rows');
+
+  // 👀 Watch: on the Watchlist tab, not in the cellar, and never sent to the page.
+  assert.match(c.sent(c.press(draft.buttons.Watch, draft.messageId)),
+    /^👀 Watching <b>2019<\/b> Domaine Duroché · <i>Gevrey-Chambertin 1er Cru Lavaut St-Jacques<\/i> · S\$180 at Wine Connection\.$/);
+  assert.equal(c.byName(c.ok('list').cellar, 'Domaine Duroché').length, 0);
+  assert.doesNotMatch(JSON.stringify(c.ok('list')), /Wine Connection/);
+  const id = c.tab('Watchlist').rows[1][0];
+  assert.equal(c.owner('update', { id, wine: { notes: 'x' } }).ok, false, 'the website can\'t edit a Watchlist row');
+
+  // The same wine again: a lower price replaces the lowest, a higher one doesn't, and there's still one row.
+  const cheaper = c.draft(c.say('/watch duroche gevrey 2019 @ Crush / 150'));
+  assert.match(c.sent(c.press(cheaper.buttons.Watch, cheaper.messageId)),
+    /^👀 New lowest for .*Duroché.*: S\$150 at Crush \(was S\$180 at Wine Connection\)\.$/);
+  const dearer = c.draft(c.say('/watch duroche gevrey 2019 / 200 @ Somewhere'));
+  assert.match(c.sent(c.press(dearer.buttons.Watch, dearer.messageId)),
+    /^👀 Already watching .*Duroché.*\. The lowest is still S\$150 at Crush, seen \d+ \w{3} \d{4}\.$/);
+  assert.equal(c.tab('Watchlist').rows.length, 2, 'header + one wine');
+
+  const list = c.sent(c.say('/watchlist'));
+  assert.match(list, /^<b>Watchlist<\/b>\n<b>2019<\/b> Domaine Duroché · <i>Gevrey-Chambertin 1er Cru Lavaut St-Jacques<\/i> · S\$150 at Crush, \d+ \w{3} \d{4}$/);
+  assert.match(c.sent(c.say('/watchlist pinot')), /^<b>Watchlist: “pinot”<\/b>\n.*Duroché/);
+  assert.match(c.sent(c.say('/watchlist chardonnay')), /^Nothing on your watchlist matches “chardonnay”\.$/);
+
+  // Owner-only, and off the guests' menu.
+  c.gas.PropertiesService.getScriptProperties().setProperties({ TELEGRAM_GUESTS: JSON.stringify([{ id: '555', name: 'Sam' }]) });
+  assert.match(c.sent(c.say('/watchlist', '555')), /Only the owner can use \/watchlist/);
+  assert.match(c.sent(c.say('/watch rousseau', '555')), /Only the owner can use \/watch/);
+});
+
+test('a label photo or /add draft can go to the Watchlist with 👀 Watch instead; its caption becomes the notes', () => {
+  const c = labelBot();
+  const draft = c.draft(c.photo('seen at the airport'));
+  assert.deepEqual(Object.keys(draft.buttons), ['Add', 'Fix', 'Watch', 'Retry', 'Cancel']);
+  assert.equal(draft.labels.Watch, '👀 Watch instead');
+  assert.doesNotMatch(draft.text, /Where/, 'no Where line until one is given');
+  const fixed = c.draft(c.reply(draft.messageId, 'price 95, where Changi duty free'));
+  assert.match(fixed.text, /💰 Price: S\$95\n📍 Where: Changi duty free\n/);
+  assert.match(c.sent(c.press(fixed.buttons.Watch, fixed.messageId)), /^👀 Watching .*Duroché.* · S\$95 at Changi duty free\.$/);
+  assert.equal(c.byName(c.ok('list').cellar, 'Domaine Duroché').length, 0);
+  assert.match(c.sent(c.say('/watchlist')), /S\$95 at Changi duty free, .*\n<i>seen at the airport<\/i>$/);
+
+  // A wine with no price yet.
+  const plain = c.draft(c.say('/add 2016 duroche gevrey'));
+  c.answers.label = { ...c.answers.label, vintage: '2016' };
+  const noPrice = c.draft(c.say('/watch 2016 duroche gevrey'));
+  assert.match(c.sent(c.press(noPrice.buttons.Watch, noPrice.messageId)), /^👀 Watching <b>2016<\/b> .*St-Jacques<\/i>\.$/);
+  assert.ok(plain.buttons.Watch, '/add drafts have it too');
+});
+
+// A labelBot with guest Sam (555) and Kim (999). `to(calls, chat)` is the text sent to that chat.
+function guestBot() {
+  const c = labelBot();
+  c.gas.PropertiesService.getScriptProperties().setProperties({
+    TELEGRAM_GUESTS: JSON.stringify([{ id: '555', name: 'Sam' }, { id: '999', name: 'Kim' }]) });
+  c.to = (calls, chat) => calls.filter(f => String(f.payload.chat_id) === String(chat) && f.payload.text).map(f => f.payload.text).join('\n');
+  c.card = calls => calls.filter(f => String(f.payload.chat_id) === CHAT && f.payload.reply_markup).at(-1);
+  c.setting = (k, v) => c.tab('Settings').rows.push([k, String(v), '']);
+  return c;
+}
+
+test('/suggest: a guest\'s wine comes to you with 👀 Watch / ❌ Ignore; nothing private shows in the guest\'s reply', () => {
+  const c = guestBot();
+  const calls = c.say('/suggest duroche gevrey 2019', '555');
+  assert.equal(c.calls(calls, 'anthropic').length, 1);
+  const thanks = c.to(calls, '555');
+  assert.equal(thanks, '🍷 <b>2019</b> Domaine Duroché · <i>Gevrey-Chambertin 1er Cru Lavaut St-Jacques</i>\nThanks! I\'ve passed it on.');
+  assert.ok(!calls.some(f => String(f.payload.chat_id) === '555' && f.payload.reply_markup), 'the guest gets no buttons');
+  const card = c.card(calls);
+  assert.match(card.payload.text, /^💡 <b>Sam<\/b> suggested:\n🍷 <b>2019<\/b> Domaine Duroché · <i>Gevrey-Chambertin 1er Cru Lavaut St-Jacques<\/i>\nRed · Pinot Noir · Burgundy$/);
+  const [[watch, ignore]] = card.payload.reply_markup.inline_keyboard;
+  assert.deepEqual([watch.text, ignore.text], ['👀 Watch', '❌ Ignore']);
+  assert.equal(c.tab('Watchlist').rows.length, 1, 'nothing is added until you tap');
+
+  // Guests can't tap your buttons; you can.
+  assert.match(c.sent(c.press(watch.callback_data, 77, '555')), /Only the owner/);
+  assert.match(c.sent(c.press(watch.callback_data, 77)), /^👀 Watching .*Duroché.*\. Suggested by Sam\.$/);
+  assert.match(c.sent(c.say('/watchlist')), /Lavaut St-Jacques<\/i> · suggested by Sam/);
+  assert.match(c.sent(c.press(watch.callback_data, 77)), /That suggestion has expired/);
+
+  // Already on your Watchlist, or one of your hidden bottles: the guest's reply is exactly the same.
+  const again = c.say('/suggest duroche gevrey 2019', '999');
+  assert.equal(c.to(again, '999'), thanks);
+  assert.match(c.card(again).payload.text, /\n<i>Already on your watchlist\.<\/i>$/);
+  const ignore2 = c.card(again).payload.reply_markup.inline_keyboard[0][1];
+  assert.match(c.sent(c.press(ignore2.callback_data, 78)), /^Ignored Kim's suggestion of .*Duroché/);
+
+  const jadot = c.ok('list').cellar.find(w => w.producer === 'Jadot');
+  c.ok('update', { id: jadot.id, wine: { hidden: true } });
+  c.answers.label = { readable: true, producer: 'Jadot', wine: 'Gevrey-Chambertin', cuvee: '', vintage: '2018', colour: 'Red', grape: 'Pinot Noir', region: 'Burgundy' };
+  const hidden = c.say('/suggest jadot gevrey 2018', '555');
+  assert.equal(c.to(hidden, '555'), '🍷 <b>2018</b> Jadot · <i>Gevrey-Chambertin</i>\nThanks! I\'ve passed it on.');
+  assert.equal(c.card(hidden), undefined, 'you already have it: no card');
+
+  // One they can see: told it's there.
+  c.ok('update', { id: jadot.id, wine: { hidden: false } });
+  assert.equal(c.to(c.say('/suggest jadot gevrey 2018', '555'), '555'), '🍷 <b>2018</b> Jadot · <i>Gevrey-Chambertin</i> is already in the cellar.');
+
+  // A label photo does the same; you can't /suggest; a guest gets no draft.
+  const photo = c.photo('from a friend', '555');
+  assert.match(c.to(photo, '555'), /is already in the cellar/);
+  assert.match(c.sent(c.say('/suggest jadot')), /That's for guests\. To keep an eye on a wine yourself, use \/watch/);
+  c.answers.label = { readable: false, producer: '', wine: '', cuvee: '', vintage: '', colour: '', grape: '' };
+  assert.match(c.to(c.say('/suggest gibberish', '555'), '555'), /^🤔 I couldn't tell which wine that is\. Try typing it differently\.$/);
+  assert.match(c.to(c.say('/suggest', '555'), '555'), /Type the wine after \/suggest/);
+});
+
+test('guest AI limits: 10 a day and 20 a month each, a shared pool of 30, and none of it touches your own limit', () => {
+  const c = guestBot();
+  const props = c.gas.PropertiesService.getScriptProperties();
+  const suggest = chat => c.say('/suggest duroche gevrey 2019', chat);
+  c.setting('guestAiDaily', 2);
+  suggest('555'); suggest('555');
+  const third = suggest('555');
+  assert.equal(c.calls(third, 'anthropic').length, 0);
+  assert.equal(c.to(third, '555'), '⚠️ You\'ve used your 2 wine look-ups for today. You can send more tomorrow.');
+  assert.equal(props.getProperty('AI_USES'), null, 'guests never count toward your aiDailyLimit');
+
+  c.setting('guestAiDaily', 10);
+  c.setting('guestAiMonthly', 3);
+  suggest('555');
+  assert.match(c.to(suggest('555'), '555'), /^⚠️ You've used your 3 wine look-ups for this month\. You can send more on 1 \w{3}\.$/);
+
+  c.setting('guestAiPoolDaily', 4);
+  suggest('999');
+  assert.equal(c.to(suggest('999'), '999'), '⚠️ The bot has done all the look-ups it can for guests today. Try again tomorrow.');
+
+  // Your own limit is separate both ways: at 0 you're stopped, guests aren't (with pool to spare).
+  c.setting('guestAiPoolDaily', 30);
+  c.setting('aiDailyLimit', 0);
+  assert.match(c.sent(c.say('/watch rousseau')), /That's the 0 AI look-ups allowed today/);
+  assert.match(c.to(suggest('999'), '999'), /passed it on/);
+
+  // Anything else that goes wrong is kept vague for a guest.
+  c.gas._replies.anthropic = () => { throw new Error('boom'); };
+  assert.equal(c.to(suggest('999'), '999'), '⚠️ I couldn\'t look that up just now. Try again later.');
+  props.deleteProperty('ANTHROPIC_API_KEY');
+  assert.equal(c.to(suggest('999'), '999'), 'Suggestions aren\'t switched on yet.');
+});
+
+test('a guest\'s suggestion never takes over your draft or a fix meant for it', () => {
+  const c = guestBot();
+  const mine = c.draft(c.say('/add duroche gevrey 2019'));
+  c.say('/suggest duroche gevrey 2019', '555');
+  const fixed = c.draft(c.say('price: 150'));
+  assert.match(fixed.text, /💰 Price: S\$150/);
+  assert.match(c.sent(c.press(fixed.buttons.Add, fixed.messageId)), /Added .*Duroché.* to the cellar/);
+  assert.ok(mine.buttons.Add);
 });
 
 test('a price after " /" in /add goes on the draft, not to Claude; photo captions stay notes', () => {
@@ -1318,8 +1487,8 @@ test('label photos: guests are refused, keys are needed, and an unreadable photo
   const props = c.gas.PropertiesService.getScriptProperties();
   props.setProperties({ ANTHROPIC_API_KEY: 'sk-ant-test', TELEGRAM_GUESTS: JSON.stringify([{ id: '555', name: 'Sam' }]) });
   const guest = c.photo(undefined, '555');
-  assert.match(c.sent(guest), /Only the owner/);
-  assert.equal(c.calls(guest, 'anthropic').length, 0);
+  assert.match(c.sent(guest), /passed it on/, 'a guest\'s photo is a suggestion (see /suggest)');
+  assert.ok(!guest.some(f => String(f.payload.chat_id) === '555' && f.payload.reply_markup), 'never a draft');
 
   c.answers.label = { readable: false, producer: '', wine: '', cuvee: '', vintage: '', colour: '', grape: '' };
   const blurry = c.draft(c.photo());
@@ -1430,7 +1599,7 @@ test('migrate creates the Lists, Settings and Reminders log tabs, and never over
   assert.deepEqual(tab('Lists').rows[0], ['colour', 'colourTone', 'grape', 'region', 'storage']);
   assert.deepEqual(tab('Lists').rows[1].slice(3, 4), ['Burgundy']);
   assert.deepEqual(tab('Lists').rows[1].slice(0, 3), ['Sparkling', 'white', 'Pinot Noir']);
-  assert.deepEqual(tab('Settings').rows.slice(1).map(r => r[0]), ['currency', 'reminderHour', 'closeReminderMonths', 'nudgeDay', 'visibility', 'aiDailyLimit']);
+  assert.deepEqual(tab('Settings').rows.slice(1).map(r => r[0]), ['currency', 'reminderHour', 'closeReminderMonths', 'nudgeDay', 'visibility', 'aiDailyLimit', 'guestAiDaily', 'guestAiMonthly', 'guestAiPoolDaily']);
   assert.equal(tab('Reminders log').hidden, true, 'the log tab is hidden');
 
   tab('Lists').rows.push(['Orange', 'white', '', '']);
@@ -1440,6 +1609,14 @@ test('migrate creates the Lists, Settings and Reminders log tabs, and never over
   const res = ok('list');
   assert.equal(res.settings.currency, '€');
   assert.deepEqual(res.lists.colours.at(-1), { name: 'Orange', tone: 'white' });
+
+  // A Settings tab from before a new setting existed gets its row, with the default; the rest is untouched.
+  const rows = tab('Settings').rows;
+  rows.splice(rows.findIndex(r => r[0] === 'guestAiDaily'), 1);
+  backend.migrate();
+  assert.deepEqual(tab('Settings').rows.filter(r => r[0] === 'guestAiDaily').map(r => r[1]), ['10']);
+  assert.equal(tab('Settings').rows.filter(r => r[0] === 'currency').length, 1);
+  assert.equal(ok('list').settings.currency, '€');
 });
 
 test('colour, grape, region and storage are saved in the Lists spelling; values not in a list are kept', () => {
@@ -1543,9 +1720,9 @@ test('Settings drive the currency and reminder timing; bad values fall back and 
   assert.deepEqual(Object.keys(mine), ['currency', 'hidden', 'visibility']);
   assert.equal(mine.currency, '€');
   assert.deepEqual(backend.handle_({ action: 'list' }).settings, { currency: '€', hidden: ['price'] });
-  assert.match(backend.status().join('\n'), /Settings tab: currency €, reminderHour 9, closeReminderMonths 3, nudgeDay Tuesday, visibility price, aiDailyLimit 100/);
+  assert.match(backend.status().join('\n'), /Settings tab: currency €, reminderHour 9, closeReminderMonths 3, nudgeDay Tuesday, visibility price, aiDailyLimit 100, guestAiDaily 10, guestAiMonthly 20, guestAiPoolDaily 30/);
   const s = { currency: '€', reminderHour: 9, closeReminderMonths: 3, nudgeDay: 'Tuesday', aiDailyLimit: 100 };
-  assert.match(sent(say('/stats')), /€809/);
+  assert.match(sent(say('/value')), /<b>Total: €843<\/b>/);
 
   const keys = (recs, today) => backend.remindersDue_(recs, today, {}, s).map(r => r.key);
   assert.deepEqual(keys([W()], '2033-09-30'), []);
@@ -1722,7 +1899,46 @@ test('the join phrase: wrong guesses are limited, no phrase means no joins, and 
   const forged = backend.handleTelegram_({ update_id: ++id, callback_query: { id: 'cb', data: remove, message: { message_id: 5, chat: { id: 999 } } } });
   assert.equal(forged, true);
   assert.deepEqual(guests(), ['999']);
-  assert.match(sent(tap(remove)), /Removed/);
+  assert.match(sent(tap(remove)), /^Removed Kim\. They can no longer use the bot\.$/);
+  assert.deepEqual(guests(), []);
+  assert.match(sent(tap(remove)), /^They were already removed\.$/, 'a second tap changes nothing');
+});
+
+test('/guests lists every guest with a Remove button; tapping one removes them and redraws the list', () => {
+  const { backend, gas, say, tap, sent } = freshBot();
+  const props = gas.PropertiesService.getScriptProperties();
+  const guests = () => JSON.parse(props.getProperty('TELEGRAM_GUESTS') || '[]').map(g => g.id);
+  const keyboard = calls => {
+    const shown = calls.filter(f => f.payload.reply_markup).at(-1);
+    return shown ? shown.payload.reply_markup.inline_keyboard : [];
+  };
+
+  assert.match(sent(say('/guests')), /^No guests yet\. Joining is off: add a TG_JOIN_PHRASE Script property/);
+  props.setProperties({ TG_JOIN_PHRASE: 'open sesame' });
+  assert.match(sent(say('/guests')), /^No guests yet\. Give someone the join phrase to add one\.$/);
+
+  props.setProperties({ TELEGRAM_GUESTS: JSON.stringify([{ id: '555', name: 'Sam <b>' }, { id: '999', name: 'Kim' }]) });
+  const list = say('/guests');
+  assert.equal(sent(list), '<b>Guests (2)</b>\nSam &lt;b&gt;\nKim');
+  assert.deepEqual(keyboard(list), [
+    [{ text: '❌ Remove Sam <b>', callback_data: 'unguest:555:list' }],
+    [{ text: '❌ Remove Kim', callback_data: 'unguest:999:list' }]]);
+
+  // Guests can't see the list or use its buttons.
+  assert.match(sent(say('/guests', '555')), /Only the owner can use \/guests/);
+  assert.doesNotMatch(sent(say('/guests', '555')), /Kim/);
+  backend.handleTelegram_({ update_id: 5000, callback_query: { id: 'cb', data: 'unguest:999:list', message: { message_id: 5, chat: { id: 555 } } } });
+  assert.deepEqual(guests(), ['555', '999']);
+
+  // Your tap: Kim is gone and the list redraws with who's left.
+  const removed = tap('unguest:999:list');
+  assert.match(sent(removed), /^Removed Kim\. They can no longer use the bot\.\n\n<b>Guests \(1\)<\/b>\nSam &lt;b&gt;$/);
+  assert.deepEqual(keyboard(removed), [[{ text: '❌ Remove Sam <b>', callback_data: 'unguest:555:list' }]]);
+  const stale = tap('unguest:999:list');
+  assert.match(sent(stale), /^They were already removed\.\n\n<b>Guests \(1\)<\/b>/);
+  const last = tap('unguest:555:list');
+  assert.match(sent(last), /^Removed Sam &lt;b&gt;\. They can no longer use the bot\.\n\nNo guests left\./);
+  assert.deepEqual(keyboard(last), [], 'no buttons once nobody is left');
   assert.deepEqual(guests(), []);
 });
 
