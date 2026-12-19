@@ -453,14 +453,14 @@ test('/notes searches only the tasting notes of opened bottles, newest first; gu
 });
 
 test('/value lists each wine with its price, then the total and price stats; searches; guests follow price visibility', () => {
-  const { say, sent, ok, gas } = freshBot();
+  const { say, sent, ok, gas, backend } = freshBot();
   // In cellar + opened, never On order. Sample prices: 150, 140, 152, 313 in the cellar, 88 opened.
   const text = sent(say('/value'));
   assert.match(text, /^<b>Value: cellar \+ opened<\/b>\n1x 2022 Leflaive Bourgogne Blanc · S\$150\n\n/);
   assert.match(text, /1x 2024 Penfolds Bin 128 · S\$88 \(opened\)/);
   assert.doesNotMatch(text, /Moulin-à-Vent|on order/, 'orders are left out');
   assert.match(text, /\n\n<b>Total: S\$843<\/b> · 5 bottles\n/);
-  assert.match(text, /\nMean: <b>S\$169<\/b> · Median: <b>S\$150<\/b> · Mode: <b>— \(all unique\)<\/b>\nRange: S\$88 – S\$313\nStd dev \(σ\): <b>S\$76<\/b>\nExpensive \(\+1σ\): <b>S\$244<\/b> · Splurge \(\+2σ\): <b>S\$320<\/b>\n\n/);
+  assert.match(text, /\nMean: <b>S\$168\.60<\/b> · Median: <b>S\$150<\/b> · Mode: <b>— \(all unique\)<\/b>\nRange: S\$88 – S\$313\nStd dev \(σ\): <b>S\$75\.88<\/b>\nExpensive \(\+1σ\): <b>S\$244\.48<\/b> · Splurge \(\+2σ\): <b>S\$320\.36<\/b>\n\n/);
   // Then up to 5 bottles at or above the Expensive line, dearest first, at their price per bottle.
   assert.match(text, /\n\n<b>Above \+1σ<\/b>\n1x 2020 Coudray-Bizot Vosne-Romanée 1er Cru La Croix Rameau · S\$313$/);
   assert.equal(sent(say('/stats value')), text, '/stats value is an alias for /value');
@@ -485,6 +485,10 @@ test('/value lists each wine with its price, then the total and price stats; sea
   assert.match(drunk, /^<b>Opened bottles<\/b>\n/);
   assert.match(drunk, /1x 2024 Penfolds Bin 128 · S\$88/);
   assert.match(drunk, /<b>Total: S\$238<\/b> · 2 bottles\nMean: <b>S\$119<\/b>/);
+  assert.equal(backend.money_(4.99), '4.99', 'cents are kept, to 2 places');
+  assert.equal(backend.money_(45.5), '45.50');
+  assert.equal(backend.money_(1250), '1,250', 'a whole amount has no .00');
+  assert.equal(backend.money_(1234.567), '1,234.57');
   assert.doesNotMatch(drunk, /Jadot/, 'not the cellar');
   const chard = sent(say('/value Opened chardonnay'));
   assert.match(chard, /^<b>Opened bottles: “chardonnay”<\/b>\n1x 2022 Leflaive Bourgogne Blanc · S\$150\n\n<b>Total: S\$150<\/b> · 1 bottle$/,
@@ -1652,7 +1656,7 @@ test('friends never get hidden fields: price by default, created and updated alw
   const fields = [...theirs.cellar, ...theirs.consumed].flatMap(w => Object.keys(w));
   for (const f of ['price', 'created', 'updated']) assert.ok(!fields.includes(f), f + ' is never sent to friends');
   assert.ok(fields.includes('notes') && fields.includes('window') && fields.includes('purchased'), 'everything else is');
-  assert.deepEqual(theirs.settings, { currency: 'S$', hidden: ['price'] }, 'no options, no reminder settings');
+  assert.deepEqual(theirs.settings, { currency: 'S$', hidden: ['price'], arrival: { Collect: { due: 'Collect by', done: 'Collected' }, Delivery: { due: 'Delivery by', done: 'Delivered' }, '': { due: 'Due', done: 'Arrived' } } }, 'no options, no reminder settings');
 
   const exec = JSON.parse(backend.doGet().getContent());
   assert.ok(![...exec.cellar, ...exec.consumed].some(w => 'price' in w), 'the raw /exec URL is the friend view');
@@ -1717,9 +1721,9 @@ test('Settings drive the currency and reminder timing; bad values fall back and 
   setSetting(tab, 'reminderHour', '25');
   // The page gets the currency and what's hidden from it; reminder timing and the AI limit stay in Apps Script.
   const mine = ok('list').settings;
-  assert.deepEqual(Object.keys(mine), ['currency', 'hidden', 'visibility']);
+  assert.deepEqual(Object.keys(mine), ['currency', 'hidden', 'arrival', 'visibility']);
   assert.equal(mine.currency, '€');
-  assert.deepEqual(backend.handle_({ action: 'list' }).settings, { currency: '€', hidden: ['price'] });
+  assert.deepEqual(backend.handle_({ action: 'list' }).settings, { currency: '€', hidden: ['price'], arrival: { Collect: { due: 'Collect by', done: 'Collected' }, Delivery: { due: 'Delivery by', done: 'Delivered' }, '': { due: 'Due', done: 'Arrived' } } });
   assert.match(backend.status().join('\n'), /Settings tab: currency €, reminderHour 9, closeReminderMonths 3, nudgeDay Tuesday, visibility price, aiDailyLimit 100, guestAiDaily 10, guestAiMonthly 20, guestAiPoolDaily 30/);
   const s = { currency: '€', reminderHour: 9, closeReminderMonths: 3, nudgeDay: 'Tuesday', aiDailyLimit: 100 };
   assert.match(sent(say('/value')), /<b>Total: €843<\/b>/);

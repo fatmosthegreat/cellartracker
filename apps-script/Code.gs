@@ -28,7 +28,7 @@ const API_VERSION = 1;
 
 // Change this whenever you change this file. status() compares it with the deployed web app's,
 // so you can tell when the web app is still running an older version.
-const BUILD = '2026-12-17.6';
+const BUILD = '2026-12-20.2';
 
 const SCHEMA = {
   Cellar: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'window', 'bottles', 'status',
@@ -43,6 +43,27 @@ const SCHEMA = {
 // The tabs the website reads and changes. The Watchlist is only for the bot.
 const BOTTLE_TABS = ['Cellar', 'Consumed'];
 
+// Script Properties. The first group you add by hand (Project Settings → Script properties) or the
+// setup functions write; status() hides their values. The rest the script keeps for itself.
+const PROP = {
+  newPasskey: 'NEW_PASSKEY', passSalt: 'PASS_SALT', passHash: 'PASS_HASH', tokenSecret: 'TOKEN_SECRET',
+  tgToken: 'TELEGRAM_TOKEN', tgChat: 'TELEGRAM_CHAT_ID', relaySecret: 'TELEGRAM_RELAY_SECRET',
+  joinPhrase: 'TG_JOIN_PHRASE', anthropicKey: 'ANTHROPIC_API_KEY',
+
+  guests: 'TELEGRAM_GUESTS',        // [{ id, name }]
+  lastUpdate: 'TG_LAST_UPDATE',     // polling's bookmark
+  seen: 'TG_SEEN',                  // the last 200 update ids handled
+  reminderDay: 'REMINDER_DAY',      // the day reminders last went out
+  aiUses: 'AI_USES',                // your AI look-ups today: { day, n }
+  guestAiUses: 'AI_GUEST_USES',     // guests' AI look-ups: { day, pool, guests }
+  suggestions: 'TG_SUGGESTIONS',    // guests' suggestions waiting for your tap
+  drafts: 'TG_DRAFTS',              // drafts waiting for a tap
+};
+
+// A bottle's status. Behaviour depends on it, so it stays in code rather than the Lists tab.
+// ("On order" was "To collect"; migrate() converts old rows.)
+const STATUS = { cellar: 'In cellar', order: 'On order' };
+
 // How each field is checked. A field not listed here is free text (trimmed, max 1000 characters).
 const FIELD_RULES = {
   producer: { required: true, label: 'Producer' },
@@ -56,7 +77,7 @@ const FIELD_RULES = {
   collectBy: { type: 'date', label: 'Due by' },
   seen: { type: 'date', label: 'Seen on' },
   collectTime: { type: 'time', label: 'Time' },  // "15:00", apart from collectBy so the reminders still compare plain dates
-  status: { type: 'enum', values: ['In cellar', 'On order'], label: 'Status' },
+  status: { type: 'enum', values: [STATUS.cellar, STATUS.order], label: 'Status' },
   arrival: { type: 'enum', values: ['Collect', 'Delivery'], label: 'Collect or delivery' },
   hidden: { type: 'bool' },
   pinned: { type: 'bool' },  // shown under Pinned on the website's graph; at most MAX_PINS (checkPins_)
@@ -73,6 +94,13 @@ const ARRIVAL = {
   '': { due: 'Due', tomorrow: 'Due tomorrow', today: 'Due today', waiting: 'Still on order', done: 'Arrived' },
 };
 function arrival_(w) { return ARRIVAL[w.arrival] || ARRIVAL['']; }
+// The wording the website uses, sent in every response's settings so it always matches the bot:
+// { Collect: { due, done }, Delivery: { … }, '': { … } }.
+function arrivalWords_() {
+  const out = {};
+  Object.keys(ARRIVAL).forEach(function (k) { out[k] = { due: ARRIVAL[k].due, done: ARRIVAL[k].done }; });
+  return out;
+}
 // Wrong passkeys lock one device after 8 tries; 40 from anywhere locks everyone, as a backstop.
 const AUTH = { maxFailedLogins: 8, maxFailedLoginsAll: 40, lockoutSeconds: 600 };
 
@@ -116,9 +144,9 @@ const SETTINGS = {
   currency: { value: 'S$', about: 'Shown before prices on the page and in Telegram',
     check: function (v) { return v.length <= 6 ? v : null; } },
   reminderHour: { value: 9, about: 'Hour (0–23) the Telegram reminders go out, in the project time zone',
-    check: function (v) { const n = Number(v); return Number.isInteger(n) && n >= 0 && n <= 23 ? n : null; } },
+    check: wholeUpTo_(23) },
   closeReminderMonths: { value: 6, about: 'Months before a drinking window ends to remind you (0 = never)',
-    check: function (v) { const n = Number(v); return Number.isInteger(n) && n >= 0 && n <= 11 ? n : null; } },
+    check: wholeUpTo_(11) },
   nudgeDay: { value: 'Monday', about: 'Day of the weekly "still on order" reminder (or none)',
     check: function (v) {
       const day = WEEKDAYS.filter(function (d) { return d.toLowerCase() === String(v).toLowerCase(); })[0];
@@ -135,6 +163,7 @@ const SETTINGS = {
 };
 // A Settings check: a whole number from 0 to `max`, or null.
 function wholeUpTo_(max) { return function (v) { const n = Number(v); return Number.isInteger(n) && n >= 0 && n <= max ? n : null; }; }
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 // Fields whose values are matched to a list's spelling when saved ("pinot noir" → "Pinot Noir").
@@ -169,12 +198,12 @@ const ROUTES = {
 // only a salted hash, deletes NEW_PASSKEY, and logs every device out (they log in again).
 function setPassword() {
   const props = PropertiesService.getScriptProperties();
-  const passkey = props.getProperty('NEW_PASSKEY');
+  const passkey = props.getProperty(PROP.newPasskey);
   if (!passkey) throw new Error('Add NEW_PASSKEY (your passkey) under Project Settings → Script properties, then run setPassword() again.');
   const salt = Utilities.getUuid();
-  props.setProperties({ PASS_SALT: salt, PASS_HASH: sha256_(salt + passkey) });
-  props.deleteProperty('NEW_PASSKEY');
-  props.deleteProperty('TOKEN_SECRET');  // old login tokens stop working
+  props.setProperties({ [PROP.passSalt]: salt, [PROP.passHash]: sha256_(salt + passkey) });
+  props.deleteProperty(PROP.newPasskey);
+  props.deleteProperty(PROP.tokenSecret);  // old login tokens stop working
   Logger.log('Saved as a salted hash, and NEW_PASSKEY was deleted. Log in again on each device.');
 }
 
@@ -242,7 +271,7 @@ function migrate() {
   const cellar = table_('Cellar');
   readRows_(cellar).forEach(function (r) {
     if (r.rec.status !== 'To collect') return;
-    writeRow_(cellar, r.row, encode_(cellar, Object.assign({}, r.rec, { status: 'On order', arrival: r.rec.arrival || 'Collect' }), r.cells));
+    writeRow_(cellar, r.row, encode_(cellar, Object.assign({}, r.rec, { status: STATUS.order, arrival: r.rec.arrival || 'Collect' }), r.cells));
   });
   const blank = ss.getSheetByName('Sheet1');
   if (blank && blank.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(blank);
@@ -322,12 +351,11 @@ function checkPins_(t, id) {
 function createWine_(input) {
   const rec = clean_('Cellar', input, false);
   if (rec.pinned) checkPins_(table_('Cellar'), null);
-  rec.status = rec.status || 'In cellar';
+  rec.status = rec.status || STATUS.cellar;
   rec.bottles = rec.bottles || 1;
   const t = table_('Cellar');
-  const key = wineKey_(rec);
-  const match = readRows_(t).filter(function (r) {
-    return wineKey_(r.rec) === key && r.rec.status === rec.status &&
+  const match = sameWine_(t, rec).filter(function (r) {
+    return r.rec.status === rec.status &&
       (rec.price === null || rec.price === undefined || r.rec.price === null || r.rec.price === rec.price);
   })[0];
   const now = timestamp_();
@@ -379,8 +407,8 @@ function adjustBottles_(id, delta) {
 function arriveWine_(id) {
   const found = findIn_(table_('Cellar'), id);
   if (!found) throw new Error('That bottle is no longer in the cellar. Refresh the page.');
-  if (found.rec.status !== 'On order') throw new Error('That bottle is already in the cellar.');
-  return updateWine_(found.rec.id, { status: 'In cellar', storage: null });
+  if (found.rec.status !== STATUS.order) throw new Error('That bottle is already in the cellar.');
+  return updateWine_(found.rec.id, { status: STATUS.cellar, storage: null });
 }
 
 // Moves `count` bottles (default 1) from Cellar to Consumed, one Consumed row per bottle.
@@ -390,7 +418,7 @@ function drinkWine_(id, input) {
   const cellar = table_('Cellar');
   const found = findIn_(cellar, id);
   if (!found) throw new Error('That bottle is no longer in the cellar. Refresh the page.');
-  if (found.rec.status !== 'In cellar') throw new Error('That bottle is still on order. Mark it as arrived first.');
+  if (found.rec.status !== STATUS.cellar) throw new Error('That bottle is still on order. Mark it as arrived first.');
 
   const count = isBlank_(d.count) ? 1 : cleanValue_('bottles', d.count);
   const have = found.rec.bottles || 1;
@@ -481,7 +509,7 @@ function setVisibility_(hide) {
 // timing and the AI limit are only used here in Apps Script, so they're never sent.
 function pageSettings_(owner) {
   const s = lookups_().settings;
-  const out = { currency: s.currency, hidden: hiddenFrom_(owner) };
+  const out = { currency: s.currency, hidden: hiddenFrom_(owner), arrival: arrivalWords_() };
   if (owner) {
     out.visibility = { hidden: s.visibility,
       options: Object.keys(HIDEABLE).map(function (n) { return { name: n, label: HIDEABLE[n].label }; }) };
@@ -546,6 +574,12 @@ function matchList_(s, list) {
 function wineKey_(w) {
   const norm = function (s) { return fold_(s).replace(/[^a-z0-9]+/g, ' ').trim(); };
   return [norm(w.producer), norm(w.wine), w.vintage || 'nv'].join('|');
+}
+
+// The rows of table `t` holding the same wine as `w` (by wineKey_).
+function sameWine_(t, w) {
+  const key = wineKey_(w);
+  return readRows_(t).filter(function (r) { return wineKey_(r.rec) === key; });
 }
 
 /* ============================== Sheet access ============================== */
@@ -752,8 +786,8 @@ function checkKey_(key, device) {
     throw new Error('Too many wrong passkeys. Try again in 10 minutes.');
   }
   const props = PropertiesService.getScriptProperties();
-  const salt = props.getProperty('PASS_SALT');
-  const hash = props.getProperty('PASS_HASH');
+  const salt = props.getProperty(PROP.passSalt);
+  const hash = props.getProperty(PROP.passHash);
   if (!salt || !hash) throw new Error('No passkey set yet. Add NEW_PASSKEY in Script properties and run setPassword().');
   const ok = sha256_(salt + String(key)) === hash;
   if (!ok) {
@@ -781,10 +815,10 @@ const TOKEN_DAYS = 30;
 
 function tokenSecret_() {
   const props = PropertiesService.getScriptProperties();
-  let secret = props.getProperty('TOKEN_SECRET');
+  let secret = props.getProperty(PROP.tokenSecret);
   if (!secret) {
     secret = Utilities.getUuid() + Utilities.getUuid();
-    props.setProperties({ TOKEN_SECRET: secret });
+    props.setProperties({ [PROP.tokenSecret]: secret });
   }
   return secret;
 }
@@ -825,7 +859,7 @@ function findTelegramChatId() {
   const msgs = updates.filter(function (u) { return u.message && u.message.chat; }).map(function (u) { return u.message; });
   if (!msgs.length) throw new Error('No messages yet. Send your bot "hi" in Telegram, then run this again.');
   const chat = msgs[msgs.length - 1].chat;
-  PropertiesService.getScriptProperties().setProperties({ TELEGRAM_CHAT_ID: String(chat.id) });
+  PropertiesService.getScriptProperties().setProperties({ [PROP.tgChat]: String(chat.id) });
   telegramSend_('Cellar bot connected 🍷\nRun installTelegram() in Apps Script to turn on commands and reminders.');
   Logger.log('Connected to ' + (chat.first_name || chat.title || 'chat') + ' (' + chat.id + '). Now run installTelegram().');
 }
@@ -846,10 +880,10 @@ function installTelegram() {
 // Paste it into the Worker as the RELAY_SECRET secret. Running it again shows the same one.
 function relaySecret() {
   const props = PropertiesService.getScriptProperties();
-  let secret = props.getProperty('TELEGRAM_RELAY_SECRET');
+  let secret = props.getProperty(PROP.relaySecret);
   if (!secret) {
     secret = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
-    props.setProperties({ TELEGRAM_RELAY_SECRET: secret });
+    props.setProperties({ [PROP.relaySecret]: secret });
   }
   Logger.log('RELAY_SECRET for Cloudflare: ' + secret);
   return secret;
@@ -866,13 +900,13 @@ function installTelegramRelay() {
 function installTelegramRelay_(workerUrl) {
   telegramConfig_();
   if (!/^https:\/\/[^\s/]+(\/\S*)?$/.test(workerUrl)) throw new Error('The Worker URL should start with https://, like https://cellar-relay.yourname.workers.dev');
-  const secret = PropertiesService.getScriptProperties().getProperty('TELEGRAM_RELAY_SECRET');
+  const secret = PropertiesService.getScriptProperties().getProperty(PROP.relaySecret);
   if (!secret) throw new Error('Run relaySecret() first and add it to the Worker.');
   telegramApi_('setWebhook', { url: workerUrl, secret_token: secret, allowed_updates: ['message', 'callback_query'], drop_pending_updates: true });
   setBotCommands_();
   replaceTrigger_('pollTelegram', null);
   replaceTrigger_('sendReminders', function (b) { return b.everyHours(1); });
-  PropertiesService.getScriptProperties().deleteProperty('TG_LAST_UPDATE');  // polling's bookmark
+  PropertiesService.getScriptProperties().deleteProperty(PROP.lastUpdate);  // polling's bookmark
   Logger.log('Done. Try /help in Telegram; replies should take a few seconds. If nothing comes back, run installTelegram() to go back to checking every minute.');
 }
 
@@ -890,7 +924,7 @@ function uninstallTelegram() {
 const JOIN = { maxTries: 5, seconds: 3600 };
 
 function tryJoin_(msg, chatId) {
-  const phrase = PropertiesService.getScriptProperties().getProperty('TG_JOIN_PHRASE');
+  const phrase = PropertiesService.getScriptProperties().getProperty(PROP.joinPhrase);
   // Private chats only: a phrase sent in a group would make everyone in it a guest.
   if (!phrase || !msg.text || msg.chat.type !== 'private') return false;
   const cache = CacheService.getScriptCache();
@@ -917,7 +951,7 @@ function guestsView_(note) {
   const guests = telegramGuests_();
   const head = note ? note + '\n\n' : '';
   if (!guests.length) {
-    const phrase = PropertiesService.getScriptProperties().getProperty('TG_JOIN_PHRASE');
+    const phrase = PropertiesService.getScriptProperties().getProperty(PROP.joinPhrase);
     return { text: head + 'No guests ' + (note ? 'left.' : 'yet.') + (phrase ? ' Give someone the join phrase to add one.'
       : ' Joining is off: add a TG_JOIN_PHRASE Script property to let people join.') };
   }
@@ -931,7 +965,7 @@ function guestsView_(note) {
 
 function editGuests_(change) {
   withLock_(function () {
-    PropertiesService.getScriptProperties().setProperties({ TELEGRAM_GUESTS: JSON.stringify(change(telegramGuests_())) });
+    writeJson_(PROP.guests, change(telegramGuests_()));
   });
 }
 
@@ -963,18 +997,13 @@ function messageGuests_(text) {
 // Takes every guest off the bot. Your own chat keeps working.
 function removeTelegramGuests() {
   const names = telegramGuests_().map(function (g) { return g.name; });
-  PropertiesService.getScriptProperties().deleteProperty('TELEGRAM_GUESTS');
+  PropertiesService.getScriptProperties().deleteProperty(PROP.guests);
   Logger.log(names.length ? 'Removed: ' + names.join(', ') : 'There were no guests.');
 }
 
 // [{ id, name }]
 function telegramGuests_() {
-  try {
-    const list = JSON.parse(PropertiesService.getScriptProperties().getProperty('TELEGRAM_GUESTS') || '[]');
-    return Array.isArray(list) ? list : [];
-  } catch (err) {
-    return [];
-  }
+  return readJson_(PROP.guests, []);
 }
 
 // Shows what Telegram reports: messages waiting, and the last error if there was one.
@@ -1017,8 +1046,8 @@ function status() {
 
   say('Time zone: ' + Session.getScriptTimeZone() + ' (today is ' + today_() + '). Reminders and "opened today" use this.');
 
-  const secret = ['PASS_SALT', 'PASS_HASH', 'NEW_PASSKEY', 'TOKEN_SECRET', 'TELEGRAM_TOKEN', 'TELEGRAM_RELAY_SECRET',
-    'ANTHROPIC_API_KEY', 'TG_JOIN_PHRASE'];
+  const secret = [PROP.passSalt, PROP.passHash, PROP.newPasskey, PROP.tokenSecret, PROP.tgToken, PROP.relaySecret,
+    PROP.anthropicKey, PROP.joinPhrase];
   const props = PropertiesService.getScriptProperties().getProperties();
   say('Stored settings (Project Settings → Script properties):');
   Object.keys(props).sort().forEach(function (k) {
@@ -1055,7 +1084,7 @@ function status() {
 // (checks the web app runs this build), each only if the one before worked. An error stops it,
 // and says which step it was. The three can still be run on their own.
 function afterDeploy() {
-  const telegram = !!PropertiesService.getScriptProperties().getProperty('TELEGRAM_TOKEN');
+  const telegram = !!PropertiesService.getScriptProperties().getProperty(PROP.tgToken);
   const steps = [['migrate', migrate], ['updateBotMenu', telegram ? updateBotMenu : null], ['status', status]];
   let out = null;
   steps.forEach(function (step) {
@@ -1085,7 +1114,7 @@ function pollTelegram() {
   freshReads_();
   telegramConfig_();
   const props = PropertiesService.getScriptProperties();
-  const last = Number(props.getProperty('TG_LAST_UPDATE') || 0);
+  const last = Number(props.getProperty(PROP.lastUpdate) || 0);
   const updates = telegramApi_('getUpdates', { offset: last + 1, timeout: 0, allowed_updates: ['message', 'callback_query'] }).result;
   updates.forEach(function (u) {
     try {
@@ -1096,13 +1125,13 @@ function pollTelegram() {
   });
   const newest = updates.reduce(function (n, u) { return Math.max(n, u.update_id); }, 0);
   withLock_(function () {
-    if (newest > Number(props.getProperty('TG_LAST_UPDATE') || 0)) props.setProperties({ TG_LAST_UPDATE: String(newest) });
+    if (newest > Number(props.getProperty(PROP.lastUpdate) || 0)) props.setProperties({ [PROP.lastUpdate]: String(newest) });
   });
 }
 
 // An update passed on by the Worker. Only accepted with the shared secret.
 function relayTelegram_(req) {
-  const secret = PropertiesService.getScriptProperties().getProperty('TELEGRAM_RELAY_SECRET');
+  const secret = PropertiesService.getScriptProperties().getProperty(PROP.relaySecret);
   if (!secret || req.relayKey !== secret) return false;
   try {
     return handleTelegram_(req.telegram);
@@ -1138,7 +1167,7 @@ function setBotCommands_() {
     return menuCommands_(guest).map(function (c) { return { command: c, description: TG_COMMANDS[c].help }; });
   };
   telegramApi_('setMyCommands', { commands: menu(true) });
-  const owner = PropertiesService.getScriptProperties().getProperty('TELEGRAM_CHAT_ID');
+  const owner = PropertiesService.getScriptProperties().getProperty(PROP.tgChat);
   if (owner) telegramApi_('setMyCommands', { commands: menu(false), scope: { type: 'chat', chat_id: owner } });
 }
 
@@ -1151,7 +1180,7 @@ function sendReminders_(today, hour) {
   const props = PropertiesService.getScriptProperties();
   const settings = lookups_().settings;
   if (hour !== undefined) {
-    if (hour < settings.reminderHour || props.getProperty('REMINDER_DAY') === today) return 0;
+    if (hour < settings.reminderHour || props.getProperty(PROP.reminderDay) === today) return 0;
   }
   const sent = readReminderLog_();
   const recs = readRows_(table_('Cellar')).map(function (r) { return r.rec; });
@@ -1170,7 +1199,7 @@ function sendReminders_(today, hour) {
     if (!ids[parts[0]] || sent[k] < yearAgo || (parts[1] === 'nudge' && sent[k] < weekAgo)) delete sent[k];
   });
   writeReminderLog_(sent);
-  if (hour !== undefined) props.setProperties({ REMINDER_DAY: today });  // only once sending worked
+  if (hour !== undefined) props.setProperties({ [PROP.reminderDay]: today });  // only once sending worked
   return due.length;
 }
 
@@ -1206,14 +1235,14 @@ function remindersDue_(recs, today, sent, settings) {
   const add = function (key, text) { if (!(key in sent)) out.push({ key: key, text: text }); };
   sortCellar_(recs).forEach(function (w) {
     // Drinking windows only matter once a bottle is here: an order can't be opened yet.
-    const win = w.status === 'In cellar' ? parseWindow_(w.window) : null;
+    const win = w.status === STATUS.cellar ? parseWindow_(w.window) : null;
     if (win && year === win.from) {
       add(w.id + '|open|' + win.from, '🍷 <b>Ready to drink</b> from this year\n' + bottleLine_(w));
     }
     if (win && closeFrom && year === win.to && today >= win.to + closeFrom) {
       add(w.id + '|close|' + win.to, '⏳ <b>Drink by December</b>, its window closes this year\n' + bottleLine_(w));
     }
-    if (w.status !== 'On order') return;
+    if (w.status !== STATUS.order) return;
     const say = arrival_(w);
     const where = w.storage ? '\n' + escH_(w.storage) : '';
     const at = w.collectTime ? ', ' + escH_(w.collectTime) : '';
@@ -1248,7 +1277,7 @@ const TG_COMMANDS = {
     return { text: listText_('Drink soon', soon, 'No windows end this year or next.', true) };
   } },
   incoming: { menu: true, help: 'Bottles on their way', run: function (q, recs) {
-    const due = recs.filter(function (w) { return w.status === 'On order'; });
+    const due = recs.filter(function (w) { return w.status === STATUS.order; });
     if (!due.length) return { text: 'Nothing on order.' };
     return { text: '<b>On order</b>\n' + due.map(function (w) {
       const say = arrival_(w);
@@ -1272,24 +1301,13 @@ const TG_COMMANDS = {
       if (!view) return { text: 'Unknown stat “' + escH_(sub) + '”. Try /stats collection, consumption or ratings, or /value for prices.' };
       return { text: view(search, recs, guest) };
     }
-    const sum = function (status) {
-      return recs.reduce(function (n, w) { return n + (w.status === status ? w.bottles || 1 : 0); }, 0);
-    };
     const consumed = consumedRecs_(guest);
     const pool = inCellar_(recs).concat(consumed);
     const parts = [[
-      '<b>' + sum('In cellar') + '</b> in the cellar',
-      '<b>' + sum('On order') + '</b> on order',
+      '<b>' + bottles_(recs, STATUS.cellar) + '</b> in the cellar',
+      '<b>' + bottles_(recs, STATUS.order) + '</b> on order',
       '<b>' + consumed.length + '</b> consumed',
-    ].join('\n')];
-    if (pool.length) {
-      const byColour = breakdownLines_(pool, 'colour', 'By colour');
-      const byGrape = breakdownLines_(pool, 'grape', 'By grape');
-      const byRegion = breakdownLines_(pool, 'region', 'By region');
-      if (byColour) parts.push(byColour);
-      if (byGrape) parts.push(byGrape);
-      if (byRegion) parts.push(byRegion);
-    }
+    ].join('\n')].concat(breakdownParts_(pool));
     parts.push('More: /stats collection, consumption, ratings · prices: /value');
     return { text: parts.join('\n\n') };
   } },
@@ -1319,13 +1337,13 @@ const TG_COMMANDS = {
     return pickBottle_('drink', q, inCellar_(recs), 'Which one did you open?');
   } },
   arrived: { menu: true, owner: true, help: 'Move a bottle on order into the cellar', run: function (q, recs) {
-    return pickBottle_('coll', q, recs.filter(function (w) { return w.status === 'On order'; }), 'Which one has arrived?');
+    return pickBottle_('coll', q, recs.filter(function (w) { return w.status === STATUS.order; }), 'Which one has arrived?');
   } },
   add: { menu: true, owner: true, help: 'Add a wine to the cellar, e.g. /add 2019 rousseau gevrey / 150', run: function (q, recs, guest, chatId) {
     return typedDraft_('add', q, chatId, {});
   } },
   order: { menu: true, owner: true, help: 'Add a wine you\'ve ordered, e.g. /order 2019 rousseau gevrey / 150', run: function (q, recs, guest, chatId) {
-    return typedDraft_('order', q, chatId, { status: 'On order' });
+    return typedDraft_('order', q, chatId, { status: STATUS.order });
   } },
   // "/watch 2019 rousseau gevrey / 180 @ wine connection": read like /add, saved to the Watchlist.
   // The shop (after " @", up to a " /" or the end) is split off before Claude sees the text, like the price.
@@ -1382,7 +1400,7 @@ const TG_ACTIONS = {
     return '🍷 Opened ' + bottleLine_(w, true) + '\n' + (res.left ? res.left + ' left' : 'That was the last one') + '. Add a rating on the website.';
   },
   coll: function (w) {
-    if (w.status !== 'On order') return bottleLine_(w, true) + ' is already in the cellar.';
+    if (w.status !== STATUS.order) return bottleLine_(w, true) + ' is already in the cellar.';
     withLock_(function () { return arriveWine_(w.id); });
     return '📦 ' + arrival_(w).done + ' ' + bottleLine_(w, true) + '. It\'s now in the cellar.';
   },
@@ -1399,7 +1417,7 @@ function handleTelegram_(update) {
   if (!update || typeof update.update_id !== 'number') return false;
   const cb = update.callback_query;
   const msg = update.message || (cb && cb.message);
-  const ownerId = props.getProperty('TELEGRAM_CHAT_ID');
+  const ownerId = props.getProperty(PROP.tgChat);
   if (!msg || !msg.chat || !ownerId) return false;
   const chatId = String(msg.chat.id);
   const guest = chatId !== ownerId;
@@ -1415,11 +1433,10 @@ function answerTelegram_(update, msg, chatId, guest, props) {
   // Each update is handled once only. Relayed updates can arrive out of order (two quick taps),
   // so this remembers the ids it has seen rather than just the newest.
   const fresh = withLock_(function () {
-    let seen = [];
-    try { seen = JSON.parse(props.getProperty('TG_SEEN') || '[]'); } catch (err) { seen = []; }
+    const seen = readJson_(PROP.seen, []);
     if (seen.indexOf(update.update_id) >= 0) return false;
     seen.push(update.update_id);
-    props.setProperties({ TG_SEEN: JSON.stringify(seen.slice(-200)) });
+    writeJson_(PROP.seen, seen.slice(-200));
     return true;
   });
   if (!fresh) return false;
@@ -1441,15 +1458,12 @@ function answerTelegram_(update, msg, chatId, guest, props) {
         const note = gone ? 'Removed ' + escH_(gone.name) + '. They can no longer use the bot.' : 'They were already removed.';
         view = un[2] ? guestsView_(note) : { text: note };
       }
-      const edit = { chat_id: chatId, message_id: msg.message_id, text: view.text, parse_mode: 'HTML' };
-      if (view.buttons) edit.reply_markup = { inline_keyboard: view.buttons };
-      telegramApi_('editMessageText', edit);
+      editMessage_(chatId, msg.message_id, view.text, view.buttons);
       return true;
     }
     const sug = /^sug:(watch|no):(\w+)$/.exec(cb.data || '');
     if (sug) {
-      telegramApi_('editMessageText', { chat_id: chatId, message_id: msg.message_id, parse_mode: 'HTML',
-        text: guest ? 'Only the owner can do that.' : suggestionTap_(sug[1], sug[2]) });
+      editMessage_(chatId, msg.message_id, guest ? 'Only the owner can do that.' : suggestionTap_(sug[1], sug[2]));
       return true;
     }
     const lbl = /^lbl:(\w+):(\w+)$/.exec(cb.data || '');
@@ -1468,9 +1482,7 @@ function answerTelegram_(update, msg, chatId, guest, props) {
     } catch (err) {
       out = '⚠️ ' + escH_(botError_(err));
     }
-    const edit = { chat_id: chatId, message_id: msg.message_id, text: out.text || out, parse_mode: 'HTML' };
-    if (out.buttons) edit.reply_markup = { inline_keyboard: out.buttons };
-    telegramApi_('editMessageText', edit);
+    editMessage_(chatId, msg.message_id, out.text || out, out.buttons);
     return true;
   }
 
@@ -1522,11 +1534,11 @@ function pickBottle_(act, q, recs, question) {
 
 function cellarText_(recs) {
   if (!recs.length) return 'The cellar is empty.';
-  return ['In cellar', 'On order'].map(function (status) {
+  return [STATUS.cellar, STATUS.order].map(function (status) {
     const list = recs.filter(function (w) { return w.status === status; });
     if (!list.length) return '';
     const n = list.reduce(function (a, w) { return a + (w.bottles || 1); }, 0);
-    return '<b>' + (status === 'In cellar' ? 'In the cellar' : 'On order') + '</b> · ' + n + ' bottle' + (n === 1 ? '' : 's') + '\n' +
+    return '<b>' + (status === STATUS.cellar ? 'In the cellar' : 'On order') + '</b> · ' + n + ' bottle' + (n === 1 ? '' : 's') + '\n' +
       list.map(countLine_).join('\n\n');
   }).filter(Boolean).join('\n\n');
 }
@@ -1556,35 +1568,120 @@ function valueText_(recs, q, opened) {
   }
   const cur = escH_(lookups_().settings.currency);
   const fmt = function (v) { return cur + money_(v); };
-  const priced = [];
-  let unpriced = 0;
-  const lines = sortCellar_(recs).map(function (w) {
+  const sorted = sortCellar_(recs);
+  const lines = sorted.map(function (w) {
     const n = w.bottles || 1;
-    const hasPrice = typeof w.price === 'number';
-    if (hasPrice) priced.push({ v: w.price, n: n, w: w }); else unpriced += n;
-    return countLine_(w) + ' · ' + (hasPrice ? fmt(w.price * n) + (n > 1 ? ' (' + fmt(w.price) + ' each)' : '') : 'no price') +
-      (!opened && w.status !== 'In cellar' ? ' (opened)' : '');
+    return countLine_(w) + ' · ' + (typeof w.price === 'number' ? fmt(w.price * n) + (n > 1 ? ' (' + fmt(w.price) + ' each)' : '') : 'no price') +
+      (!opened && w.status !== STATUS.cellar ? ' (opened)' : '');
   });
-  const st = priced.length ? numStats_(priced) : { sum: 0, count: 0 };
+  const f = priceFigures_(sorted);
   const title = (opened ? 'Opened bottles' : 'Value: cellar + opened') + (q ? ': “' + escH_(q) + '”' : '');
-  const out = ['<b>Total: ' + fmt(st.sum) + '</b> · ' + st.count + ' bottle' + (st.count === 1 ? '' : 's') +
-    (unpriced ? ' (' + unpriced + ' without a price, not counted)' : '')];
-  if (st.count > 1) {
-    out.push('Mean: <b>' + fmt(st.mean) + '</b> · Median: <b>' + fmt(st.median) + '</b> · Mode: <b>' +
-      (st.modes ? st.modes.map(fmt).join(', ') : '— (all unique)') + '</b>');
-    out.push('Range: ' + fmt(st.min.v) + ' – ' + fmt(st.max.v));
-    out.push('Std dev (σ): <b>' + fmt(st.sd) + '</b>');
-    if (st.sd > 0) {
-      out.push('Expensive (+1σ): <b>' + fmt(st.mean + st.sd) + '</b> · Splurge (+2σ): <b>' + fmt(st.mean + 2 * st.sd) + '</b>');
-      // Your splurges: up to 5 wines at or above the Expensive line, dearest first, at their price a bottle.
-      const above = priced.filter(function (it) { return it.v >= st.mean + st.sd; })
-        .sort(function (a, b) { return b.v - a.v; }).slice(0, 5);
-      if (above.length) {
-        out.push('\n<b>Above +1σ</b>\n' + above.map(function (it) { return countLine_(it.w) + ' · ' + fmt(it.v) + (it.n > 1 ? ' each' : ''); }).join('\n'));
+  const out = ['<b>Total: ' + fmt(f.total) + '</b> · ' + f.count + ' bottle' + (f.count === 1 ? '' : 's') +
+    (f.unpriced ? ' (' + f.unpriced + ' without a price, not counted)' : '')];
+  if (f.count > 1) {
+    out.push('Mean: <b>' + fmt(f.mean) + '</b> · Median: <b>' + fmt(f.median) + '</b> · Mode: <b>' +
+      (f.modes ? f.modes.map(fmt).join(', ') : '— (all unique)') + '</b>');
+    out.push('Range: ' + fmt(f.min) + ' – ' + fmt(f.max));
+    out.push('Std dev (σ): <b>' + fmt(f.sd) + '</b>');
+    if (f.sd > 0) {
+      out.push('Expensive (+1σ): <b>' + fmt(f.expensive) + '</b> · Splurge (+2σ): <b>' + fmt(f.splurge) + '</b>');
+      if (f.above.length) {
+        out.push('\n<b>Above +1σ</b>\n' + f.above.map(function (a) { return countLine_(a.wine) + ' · ' + fmt(a.price) + (a.bottles > 1 ? ' each' : ''); }).join('\n'));
       }
     }
   }
   return '<b>' + title + '</b>\n' + lines.join('\n\n') + '\n\n' + out.join('\n');
+}
+
+/* ---------- Figures: plain numbers for /value and /stats (and later the website's stats) ---------- */
+// Each returns data only, with no wording or HTML, so the same figures can be shown anywhere.
+
+// Price figures over the priced bottles in `recs` (bottles without a price are counted in
+// `unpriced` and left out). The spread figures are only meaningful from 2 bottles (count > 1);
+// expensive (+1σ) and splurge (+2σ) only when the prices differ (sd > 0). `above`: up to 5 wines
+// at or above the expensive line, dearest first, each { wine, price, bottles }.
+function priceFigures_(recs) {
+  const priced = [];
+  let unpriced = 0;
+  recs.forEach(function (w) {
+    const n = w.bottles || 1;
+    if (typeof w.price === 'number') priced.push({ v: w.price, n: n, w: w }); else unpriced += n;
+  });
+  if (!priced.length) return { total: 0, count: 0, unpriced: unpriced, above: [] };
+  const st = numStats_(priced);
+  const expensive = st.mean + st.sd;
+  const above = st.count > 1 && st.sd > 0 ? priced.filter(function (it) { return it.v >= expensive; })
+    .sort(function (a, b) { return b.v - a.v; }).slice(0, 5)
+    .map(function (it) { return { wine: it.w, price: it.v, bottles: it.n }; }) : [];
+  return {
+    total: st.sum, count: st.count, unpriced: unpriced, mean: st.mean, median: st.median, modes: st.modes,
+    min: st.min.v, max: st.max.v, sd: st.sd, expensive: expensive, splurge: st.mean + 2 * st.sd, above: above,
+  };
+}
+
+// Bottles in `recs`, or only those with `status`.
+function bottles_(recs, status) {
+  return recs.reduce(function (n, w) { return n + (!status || w.status === status ? w.bottles || 1 : 0); }, 0);
+}
+
+// Bottles in the cellar by their window this year: { now, hold, late, none }.
+function readiness_(recs) {
+  const year = Number(today_().slice(0, 4));
+  const r = { now: 0, hold: 0, late: 0, none: 0 };
+  inCellar_(recs).forEach(function (w) {
+    const n = w.bottles || 1;
+    const win = parseWindow_(w.window);
+    if (!win) r.none += n;
+    else if (year < win.from) r.hold += n;
+    else if (year > win.to) r.late += n;
+    else r.now += n;
+  });
+  return r;
+}
+
+// The most common values of `field`, by bottles: [{ name, bottles, pct }], at most `limit` (6).
+function breakdown_(recs, field, limit) {
+  const counts = {};
+  let total = 0;
+  recs.forEach(function (w) {
+    const n = w.bottles || 1;
+    total += n;
+    const val = trim_(w[field] || '');
+    if (val) counts[val] = (counts[val] || 0) + n;
+  });
+  return Object.keys(counts).sort(function (a, b) {
+    return counts[b] - counts[a] || a.localeCompare(b);
+  }).slice(0, limit || 6).map(function (k) { return { name: k, bottles: counts[k], pct: Math.round((counts[k] / total) * 100) }; });
+}
+
+// Rating figures over the rated bottles in `recs`, or null if none: { count, mean, median, modes,
+// top (3 best, newest first on a tie), byColour/byGrape/byRegion: [{ name, avg, count }] (best 5) }.
+function ratingFigures_(recs) {
+  const rated = recs.filter(function (w) {
+    return w.rating !== null && w.rating !== undefined && w.rating !== '' && !isNaN(Number(w.rating));
+  });
+  if (!rated.length) return null;
+  const st = numStats_(rated.map(function (w) { return { v: Number(w.rating), n: 1, w: w }; }));
+  const avgBy = function (field) {
+    const groups = {};
+    rated.forEach(function (w) {
+      const k = trim_(w[field] || '');
+      if (!k) return;
+      if (!groups[k]) groups[k] = { sum: 0, n: 0 };
+      groups[k].sum += Number(w.rating);
+      groups[k].n += 1;
+    });
+    return Object.keys(groups).sort(function (a, b) {
+      return (groups[b].sum / groups[b].n) - (groups[a].sum / groups[a].n) || a.localeCompare(b);
+    }).slice(0, 5).map(function (k) { return { name: k, avg: groups[k].sum / groups[k].n, count: groups[k].n }; });
+  };
+  return {
+    count: rated.length, mean: st.mean, median: st.median, modes: st.modes,
+    top: rated.slice().sort(function (a, b) {
+      return Number(b.rating) - Number(a.rating) || String(b.consumedOn || '').localeCompare(String(a.consumedOn || ''));
+    }).slice(0, 3),
+    byColour: avgBy('colour'), byGrape: avgBy('grape'), byRegion: avgBy('region'),
+  };
 }
 
 const STATS_VIEWS = {
@@ -1631,57 +1728,38 @@ function numStats_(items) {
   };
 }
 
+// "<b>By colour</b>\nRed: 3 (60%)…" from breakdown_, or '' when there's nothing to show.
 function breakdownLines_(recs, field, label, limit) {
-  const counts = {};
-  let total = 0;
-  recs.forEach(function (w) {
-    const n = w.bottles || 1;
-    total += n;
-    const val = trim_(w[field] || '');
-    if (val) counts[val] = (counts[val] || 0) + n;
-  });
-  const entries = Object.keys(counts).sort(function (a, b) {
-    return counts[b] - counts[a] || a.localeCompare(b);
-  }).slice(0, limit || 6);
-  if (!entries.length) return '';
-  return '<b>' + label + '</b>\n' + entries.map(function (k) {
-    const pct = Math.round((counts[k] / total) * 100);
-    return escH_(k) + ': ' + counts[k] + ' (' + pct + '%)';
-  }).join('\n');
+  const rows = breakdown_(recs, field, limit);
+  if (!rows.length) return '';
+  return '<b>' + label + '</b>\n' + rows.map(function (r) { return escH_(r.name) + ': ' + r.bottles + ' (' + r.pct + '%)'; }).join('\n');
+}
+
+// The three breakdowns, each only if it has something to show.
+function breakdownParts_(recs) {
+  return [
+    breakdownLines_(recs, 'colour', 'By colour'),
+    breakdownLines_(recs, 'grape', 'By grape'),
+    breakdownLines_(recs, 'region', 'By region'),
+  ].filter(Boolean);
 }
 
 function statsCollection_(search, recs) {
   const list = search ? searchRecs_(recs, search) : recs;
   const title = '<b>Collection stats' + (search ? ': “' + escH_(search) + '”' : '') + '</b>';
   if (!list.length) return title + '\n' + (search ? 'Nothing in the cellar matches “' + escH_(search) + '”.' : 'The cellar is empty.');
-  const countStatus = function (st) {
-    return list.reduce(function (n, w) { return n + (w.status === st ? w.bottles || 1 : 0); }, 0);
-  };
-  const year = Number(today_().slice(0, 4));
-  let now = 0, hold = 0, late = 0, noWin = 0;
-  inCellar_(list).forEach(function (w) {
-    const n = w.bottles || 1;
-    const win = parseWindow_(w.window);
-    if (!win) noWin += n;
-    else if (year < win.from) hold += n;
-    else if (year > win.to) late += n;
-    else now += n;
-  });
+  const r = readiness_(list);
   const readiness = [
-    now ? now + ' drink now' : '',
-    hold ? hold + ' hold' : '',
-    late ? late + ' past window' : '',
-    noWin ? noWin + ' no window' : '',
+    r.now ? r.now + ' drink now' : '',
+    r.hold ? r.hold + ' hold' : '',
+    r.late ? r.late + ' past window' : '',
+    r.none ? r.none + ' no window' : '',
   ].filter(Boolean).join(' · ');
-
   return [
     title,
-    '<b>' + countStatus('In cellar') + '</b> in the cellar · <b>' + countStatus('On order') + '</b> on order',
+    '<b>' + bottles_(list, STATUS.cellar) + '</b> in the cellar · <b>' + bottles_(list, STATUS.order) + '</b> on order',
     readiness ? 'Windows: ' + readiness : '',
-    breakdownLines_(list, 'colour', 'By colour'),
-    breakdownLines_(list, 'grape', 'By grape'),
-    breakdownLines_(list, 'region', 'By region'),
-  ].filter(Boolean).join('\n\n');
+  ].concat(breakdownParts_(list)).filter(Boolean).join('\n\n');
 }
 
 function statsConsumption_(search, recs, guest) {
@@ -1689,57 +1767,31 @@ function statsConsumption_(search, recs, guest) {
   const list = search ? searchRecs_(all, search) : all;
   const title = '<b>Consumption stats' + (search ? ': “' + escH_(search) + '”' : '') + '</b>';
   if (!list.length) return title + '\n' + (search ? 'Nothing you\'ve opened matches “' + escH_(search) + '”.' : 'You haven\'t opened anything yet.');
-  const parts = [title, '<b>' + list.length + '</b> bottle' + (list.length === 1 ? '' : 's') + ' opened'];
-  const byColour = breakdownLines_(list, 'colour', 'By colour');
-  const byGrape = breakdownLines_(list, 'grape', 'By grape');
-  const byRegion = breakdownLines_(list, 'region', 'By region');
-  if (byColour) parts.push(byColour);
-  if (byGrape) parts.push(byGrape);
-  if (byRegion) parts.push(byRegion);
-  return parts.join('\n\n');
+  return [title, '<b>' + list.length + '</b> bottle' + (list.length === 1 ? '' : 's') + ' opened']
+    .concat(breakdownParts_(list)).join('\n\n');
 }
 
 function statsRatings_(search, recs, guest) {
   const all = consumedRecs_(guest);
   const list = search ? searchRecs_(all, search) : all;
   const title = '<b>Rating stats' + (search ? ': “' + escH_(search) + '”' : '') + '</b>';
-  const rated = list.filter(function (w) {
-    return w.rating !== null && w.rating !== undefined && w.rating !== '' && !isNaN(Number(w.rating));
-  });
-  if (!rated.length) return title + '\n' + (search ? 'No rated bottles match “' + escH_(search) + '”.' : 'No rated bottles yet.');
-
-  const st = numStats_(rated.map(function (w) { return { v: Number(w.rating), n: 1, w: w }; }));
-  const modeStr = st.modes ? st.modes.map(function (v) { return v + '/10'; }).join(', ') : '— (all unique)';
-  const top = rated.slice().sort(function (a, b) {
-    return Number(b.rating) - Number(a.rating) || String(b.consumedOn || '').localeCompare(String(a.consumedOn || ''));
-  }).slice(0, 3);
-
-  const avgBy = function (field, label) {
-    const groups = {};
-    rated.forEach(function (w) {
-      const k = trim_(w[field] || '');
-      if (!k) return;
-      if (!groups[k]) groups[k] = { sum: 0, n: 0 };
-      groups[k].sum += Number(w.rating);
-      groups[k].n += 1;
-    });
-    const keys = Object.keys(groups).sort(function (a, b) {
-      return (groups[b].sum / groups[b].n) - (groups[a].sum / groups[a].n) || a.localeCompare(b);
-    }).slice(0, 5);
-    if (!keys.length) return '';
-    return '<b>' + label + '</b>\n' + keys.map(function (k) {
-      return escH_(k) + ': ' + (groups[k].sum / groups[k].n).toFixed(1) + '/10 (' + groups[k].n + ')';
+  const f = ratingFigures_(list);
+  if (!f) return title + '\n' + (search ? 'No rated bottles match “' + escH_(search) + '”.' : 'No rated bottles yet.');
+  const modeStr = f.modes ? f.modes.map(function (v) { return v + '/10'; }).join(', ') : '— (all unique)';
+  const avgLines = function (rows, label) {
+    if (!rows.length) return '';
+    return '<b>' + label + '</b>\n' + rows.map(function (g) {
+      return escH_(g.name) + ': ' + g.avg.toFixed(1) + '/10 (' + g.count + ')';
     }).join('\n');
   };
-
   return [
     title,
-    '<b>' + rated.length + '</b> rated bottle' + (rated.length === 1 ? '' : 's') +
-      ' · Mean: <b>' + st.mean.toFixed(1) + '/10</b> · Median: <b>' + st.median.toFixed(1) + '/10</b> · Mode: <b>' + modeStr + '</b>',
-    '<b>Top rated</b>\n' + top.map(function (w) { return bottleLine_(w, true) + ' · <b>' + escH_(w.rating) + '/10</b>'; }).join('\n'),
-    avgBy('colour', 'By colour'),
-    avgBy('grape', 'By grape'),
-    avgBy('region', 'By region'),
+    '<b>' + f.count + '</b> rated bottle' + (f.count === 1 ? '' : 's') +
+      ' · Mean: <b>' + f.mean.toFixed(1) + '/10</b> · Median: <b>' + f.median.toFixed(1) + '/10</b> · Mode: <b>' + modeStr + '</b>',
+    '<b>Top rated</b>\n' + f.top.map(function (w) { return bottleLine_(w, true) + ' · <b>' + escH_(w.rating) + '/10</b>'; }).join('\n'),
+    avgLines(f.byColour, 'By colour'),
+    avgLines(f.byGrape, 'By grape'),
+    avgLines(f.byRegion, 'By region'),
   ].filter(Boolean).join('\n\n');
 }
 
@@ -1748,10 +1800,10 @@ function statsRatings_(search, recs, guest) {
 function bottleLine_(w, short) {
   const n = w.bottles || 1;
   return '<b>' + escH_(w.vintage || 'NV') + '</b> ' + escH_(w.producer) + ' · <i>' + escH_(w.wine) + '</i>' +
-    (n > 1 && !short ? ' ×' + n : '') + (w.window && !short && w.status !== 'On order' ? ' · drink ' + escH_(w.window) : '');
+    (n > 1 && !short ? ' ×' + n : '') + (w.window && !short && w.status !== STATUS.order ? ' · drink ' + escH_(w.window) : '');
 }
 
-function inCellar_(recs) { return recs.filter(function (w) { return w.status === 'In cellar'; }); }
+function inCellar_(recs) { return recs.filter(function (w) { return w.status === STATUS.cellar; }); }
 
 // Guests never see hidden bottles, nor fields hidden in Settings → visibility.
 function cellarRecs_(guest) { return sortCellar_(visibleRecs_('Cellar', !guest)); }
@@ -1823,7 +1875,7 @@ function splitPrice_(text) {
 // The window is deliberately not asked for any more (the owner's choice); don't add it back.
 // An order (/order) has 📦 Collect / 🚚 Delivery on its card, and tapping one asks for the due date.
 function startDraft_(d, chatId, status) {
-  if (!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')) {
+  if (!PropertiesService.getScriptProperties().getProperty(PROP.anthropicKey)) {
     telegramSend_('⚠️ I can\'t look up wines yet. Add ANTHROPIC_API_KEY under Project Settings → Script properties.', null, chatId);
     return;
   }
@@ -1837,7 +1889,7 @@ function startDraft_(d, chatId, status) {
   showDraft_(d);
 }
 
-function isOrder_(d) { return d.status === 'On order'; }
+function isOrder_(d) { return d.status === STATUS.order; }
 
 // Asks a question about the draft with Telegram's reply box open; the reply goes to fixFromReply_.
 function askDraft_(d, text, placeholder) {
@@ -1906,7 +1958,7 @@ function identifyFromPage_(input) {
 
 function downloadPhoto_(fileId) {
   const file = telegramApi_('getFile', { file_id: fileId }).result;
-  const token = PropertiesService.getScriptProperties().getProperty('TELEGRAM_TOKEN');
+  const token = PropertiesService.getScriptProperties().getProperty(PROP.tgToken);
   const res = UrlFetchApp.fetch('https://api.telegram.org/file/bot' + token + '/' + file.file_path, { muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) throw new Error('Couldn\'t download the photo from Telegram. Try 🔁 Retry.');
   return { media_type: /\.png$/i.test(file.file_path) ? 'image/png' : 'image/jpeg', data: Utilities.base64Encode(res.getContent()) };
@@ -2002,7 +2054,6 @@ function windowReply_(text) {
 // Also today, tomorrow, "in 3 days", and weekdays: "friday" or "this friday" is the coming one
 // (today if it's Friday), "next friday" is the Friday of next week (weeks start on Monday).
 // Past dates are returned as they are; notPast_ refuses them where a new due date is set.
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 function dueDate_(text, today) {
   const s = fold_(text).trim().replace(/\s+/g, ' ');
   if (s === 'today') return today;
@@ -2021,7 +2072,7 @@ function dueDate_(text, today) {
   const num = /^(\d{1,2})[\/.](\d{1,2})(?:[\/.](\d{4}))?$/.exec(s);
   const named = /^(\d{1,2})\s*([a-z]{3})[a-z]*\.?(?:\s+(\d{4}))?$/.exec(s);
   const ymd = iso ? [iso[1], iso[2], iso[3]] : num ? [num[3], num[2], num[1]]
-    : named ? [named[3], MONTHS.indexOf(named[2]) + 1, named[1]] : null;
+    : named ? [named[3], MONTHS.map(function (m) { return m.toLowerCase(); }).indexOf(named[2]) + 1, named[1]] : null;
   if (!ymd) return '';
   const m = Number(ymd[1]);
   const d = Number(ymd[2]);
@@ -2153,18 +2204,17 @@ function wineField_(d) {
 // (guestAiUse_), which never uses any of yours.
 function claude_(req, who) {
   const props = PropertiesService.getScriptProperties();
-  const key = props.getProperty('ANTHROPIC_API_KEY');
+  const key = props.getProperty(PROP.anthropicKey);
   if (!key) throw new Error('I can\'t look up wines yet. Add ANTHROPIC_API_KEY under Project Settings → Script properties.');
   const today = today_();
   if (who) {
     guestAiUse_(who.id, today);
   } else {
-    let used = {};
-    try { used = JSON.parse(props.getProperty('AI_USES') || '{}'); } catch (err) { used = {}; }
+    const used = readJson_(PROP.aiUses, {});
     const n = used.day === today ? used.n : 0;
     const limit = lookups_().settings.aiDailyLimit;
     if (n >= limit) throw new Error('That\'s the ' + limit + ' AI look-ups allowed today. It resets tomorrow (Settings: aiDailyLimit).');
-    props.setProperties({ AI_USES: JSON.stringify({ day: today, n: n + 1 }) });
+    writeJson_(PROP.aiUses, { day: today, n: n + 1 });
   }
   const body = {
     model: req.model, max_tokens: LABEL.maxTokens, system: req.system, messages: req.messages,
@@ -2205,9 +2255,7 @@ function claude_(req, who) {
 // guestAiDaily, guestAiMonthly, guestAiPoolDaily). Kept in the AI_GUEST_USES Script Property, with
 // only this month's guests in it: { day, pool, guests: { id: { day, d, month, m } } }.
 function guestAiUse_(id, today) {
-  const props = PropertiesService.getScriptProperties();
-  let u = {};
-  try { u = JSON.parse(props.getProperty('AI_GUEST_USES') || '{}'); } catch (err) { u = {}; }
+  const u = readJson_(PROP.guestAiUses, {});
   const s = lookups_().settings;
   const month = today.slice(0, 7);
   const guests = {};
@@ -2219,11 +2267,11 @@ function guestAiUse_(id, today) {
   if (d >= s.guestAiDaily) stop('You\'ve used your ' + s.guestAiDaily + ' wine look-ups for today. You can send more tomorrow.');
   if (g.m >= s.guestAiMonthly) {
     stop('You\'ve used your ' + s.guestAiMonthly + ' wine look-ups for this month. You can send more on 1 ' +
-      'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[Number(month.slice(5)) % 12] + '.');
+      MONTHS[Number(month.slice(5)) % 12] + '.');
   }
   if (pool >= s.guestAiPoolDaily) stop('The bot has done all the look-ups it can for guests today. Try again tomorrow.');
   guests[id] = { day: today, d: d + 1, month: month, m: g.m + 1 };
-  props.setProperties({ AI_GUEST_USES: JSON.stringify({ day: today, pool: pool + 1, guests: guests }) });
+  writeJson_(PROP.guestAiUses, { day: today, pool: pool + 1, guests: guests });
 }
 
 /* Guest suggestions: /suggest or a guest's label photo */
@@ -2233,10 +2281,10 @@ function guestAiUse_(id, today) {
 // anything else, whether new, one of your hidden bottles or one on your Watchlist, gets the same
 // thanks. Only wines not in the cellar come to you, with 👀 Watch / ❌ Ignore. They're kept in
 // TG_SUGGESTIONS, apart from your drafts, so one can't push out or take over a draft of yours.
-const SUGGEST = { maxKept: 20, maxText: 200 };
+const SUGGEST = { maxKept: 10, maxText: 200 };
 
 function suggestWine_(src, chatId) {
-  if (!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')) {
+  if (!PropertiesService.getScriptProperties().getProperty(PROP.anthropicKey)) {
     telegramSend_('Suggestions aren\'t switched on yet.', null, chatId);
     return;
   }
@@ -2256,18 +2304,16 @@ function suggestWine_(src, chatId) {
   }
   const w = { producer: got.producer, wine: wineField_(got), vintage: got.vintage, colour: got.colour, grape: got.grape, region: got.region };
   const line = bottleLine_(w, true);
-  const key = wineKey_(w);
-  const inCellar = readRows_(table_('Cellar')).filter(function (r) { return wineKey_(r.rec) === key; })
-    .map(function (r) { return r.rec; });
+  const inCellar = sameWine_(table_('Cellar'), w).map(function (r) { return r.rec; });
   const seen = inCellar.filter(function (r) { return !r.hidden; })[0];
   if (seen) {
-    telegramSend_('🍷 ' + line + (seen.status === 'On order' ? ' is already on its way.' : ' is already in the cellar.'), null, chatId);
+    telegramSend_('🍷 ' + line + (seen.status === STATUS.order ? ' is already on its way.' : ' is already in the cellar.'), null, chatId);
     return;
   }
   telegramSend_('🍷 ' + line + '\nThanks! I\'ve passed it on.', null, chatId);
   if (inCellar.length) return;  // one of your hidden bottles: same thanks, nothing to ask you
   const id = newId_().slice(0, 8);
-  const watching = readRows_(table_('Watchlist')).some(function (r) { return wineKey_(r.rec) === key; });
+  const watching = sameWine_(table_('Watchlist'), w).length > 0;
   editSuggestions_(function (all) { all[id] = Object.assign({ by: me.name, saved: timestamp_() }, w); });
   telegramSend_('💡 <b>' + escH_(me.name) + '</b> suggested:\n🍷 ' + line +
     ([w.colour, w.grape, w.region].filter(Boolean).length ? '\n' + escH_([w.colour, w.grape, w.region].filter(Boolean).join(' · ')) : '') +
@@ -2276,19 +2322,12 @@ function suggestWine_(src, chatId) {
 }
 
 function suggestions_() {
-  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('TG_SUGGESTIONS') || '{}'); } catch (err) { return {}; }
+  return readJson_(PROP.suggestions, {});
 }
 
 // Changes the stored suggestions under the lock, keeping the newest SUGGEST.maxKept.
 function editSuggestions_(change) {
-  withLock_(function () {
-    const all = suggestions_();
-    change(all);
-    const keep = {};
-    Object.keys(all).sort(function (a, b) { return String(all[b].saved).localeCompare(String(all[a].saved)); })
-      .slice(0, SUGGEST.maxKept).forEach(function (k) { keep[k] = all[k]; });
-    PropertiesService.getScriptProperties().setProperties({ TG_SUGGESTIONS: JSON.stringify(keep) });
-  });
+  editNewest_(PROP.suggestions, SUGGEST.maxKept, change);
 }
 
 // Your tap on a suggestion: 👀 Watch puts it on the Watchlist (suggestedBy), ❌ Ignore drops it.
@@ -2308,18 +2347,40 @@ function suggestionTap_(act, id) {
 /* Drafts waiting for a tap */
 
 function drafts_() {
-  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('TG_DRAFTS') || '{}'); } catch (err) { return {}; }
+  return readJson_(PROP.drafts, {});
 }
 
 // Changes the stored drafts under the lock, keeping the newest LABEL.maxDrafts.
 function editDrafts_(change) {
+  editNewest_(PROP.drafts, LABEL.maxDrafts, change);
+}
+
+/* JSON kept in Script Properties (guests, seen updates, AI counts, suggestions, drafts) */
+
+// The value stored as JSON under `key`, or `fallback` if it's missing, unreadable or the wrong
+// shape (an array where an object is expected, or the other way round).
+function readJson_(key, fallback) {
+  let v = null;
+  try { v = JSON.parse(PropertiesService.getScriptProperties().getProperty(key) || 'null'); } catch (err) { v = null; }
+  return v && typeof v === 'object' && Array.isArray(v) === Array.isArray(fallback) ? v : fallback;
+}
+
+function writeJson_(key, value) {
+  const set = {};
+  set[key] = JSON.stringify(value);
+  PropertiesService.getScriptProperties().setProperties(set);
+}
+
+// For a store of { id: { saved, … } }: changes it under the lock, then keeps only the newest `max`
+// by `saved`, so it stays well under the 9 KB a Script Property can hold.
+function editNewest_(key, max, change) {
   withLock_(function () {
-    const all = drafts_();
+    const all = readJson_(key, {});
     change(all);
     const keep = {};
     Object.keys(all).sort(function (a, b) { return String(all[b].saved).localeCompare(String(all[a].saved)); })
-      .slice(0, LABEL.maxDrafts).forEach(function (k) { keep[k] = all[k]; });
-    PropertiesService.getScriptProperties().setProperties({ TG_DRAFTS: JSON.stringify(keep) });
+      .slice(0, max).forEach(function (k) { keep[k] = all[k]; });
+    writeJson_(key, keep);
   });
 }
 
@@ -2345,8 +2406,7 @@ function showDraft_(d, fresh) {
   let edited = false;
   if (d.msgId && !fresh) {
     try {
-      telegramApi_('editMessageText', { chat_id: d.chatId, message_id: d.msgId, text: view.text, parse_mode: 'HTML',
-        disable_web_page_preview: true, reply_markup: { inline_keyboard: view.buttons } });
+      editMessage_(d.chatId, d.msgId, view.text, view.buttons);
       edited = true;
     } catch (err) {
       Logger.log(botError_(err));
@@ -2447,8 +2507,7 @@ const DRAFT_ACTIONS = {
 function watchWine_(input) {
   const rec = clean_('Watchlist', input, false);
   const t = table_('Watchlist');
-  const key = wineKey_(rec);
-  const match = readRows_(t).filter(function (r) { return wineKey_(r.rec) === key; })[0];
+  const match = sameWine_(t, rec)[0];
   const now = timestamp_();
   const priced = typeof rec.price === 'number';
   if (!match) {
@@ -2499,7 +2558,7 @@ function watchlistText_(q) {
 // 📦 Collect or 🚚 Delivery on an /order draft: how it arrives, then the due date is asked for.
 function arrivalTap_(how) {
   return function (d) {
-    d.status = 'On order';
+    d.status = STATUS.order;
     d.arrival = how;
     showDraft_(d);
     if (!d.collectBy) {
@@ -2511,11 +2570,7 @@ function arrivalTap_(how) {
 
 // A tap on a draft's button. `msg` is the draft message, which each answer replaces.
 function labelTap_(act, id, msg, chatId, guest) {
-  const edit = function (text, buttons) {
-    const p = { chat_id: chatId, message_id: msg.message_id, text: text, parse_mode: 'HTML', disable_web_page_preview: true };
-    if (buttons) p.reply_markup = { inline_keyboard: buttons };
-    telegramApi_('editMessageText', p);
-  };
+  const edit = function (text, buttons) { editMessage_(chatId, msg.message_id, text, buttons); };
   const d = guest ? null : drafts_()[id];
   try {
     if (guest) throw new Error('Only the owner can change the cellar.');
@@ -2585,14 +2640,14 @@ function recentDraft_() {
 
 function telegramConfig_() {
   const p = PropertiesService.getScriptProperties();
-  const cfg = { token: p.getProperty('TELEGRAM_TOKEN'), chatId: p.getProperty('TELEGRAM_CHAT_ID') };
+  const cfg = { token: p.getProperty(PROP.tgToken), chatId: p.getProperty(PROP.tgChat) };
   if (!cfg.token) throw new Error('Add TELEGRAM_TOKEN (from @BotFather) under Project Settings → Script properties.');
   if (!cfg.chatId) throw new Error('Send your bot a message in Telegram, then run findTelegramChatId().');
   return cfg;
 }
 
 function telegramApi_(method, payload) {
-  const token = PropertiesService.getScriptProperties().getProperty('TELEGRAM_TOKEN');
+  const token = PropertiesService.getScriptProperties().getProperty(PROP.tgToken);
   if (!token) throw new Error('No Telegram bot token yet. Add TELEGRAM_TOKEN under Project Settings → Script properties.');
   const res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/' + method, {
     method: 'post', contentType: 'application/json', payload: JSON.stringify(payload || {}), muteHttpExceptions: true,
@@ -2607,11 +2662,18 @@ function telegramApi_(method, payload) {
 
 // Sends to `chatId`, or to your chat when it's left out (reminders, set-up messages).
 function telegramSend_(text, buttons, toChat) {
-  const chatId = toChat || PropertiesService.getScriptProperties().getProperty('TELEGRAM_CHAT_ID');
+  const chatId = toChat || PropertiesService.getScriptProperties().getProperty(PROP.tgChat);
   if (!chatId) throw new Error('No Telegram chat yet. Run findTelegramChatId().');
   const payload = { chat_id: chatId, text: text, parse_mode: 'HTML', disable_web_page_preview: true };
   if (buttons) payload.reply_markup = { inline_keyboard: buttons };
   return telegramApi_('sendMessage', payload);
+}
+
+// Replaces the text (and buttons, if any) of a message already sent.
+function editMessage_(chatId, msgId, text, buttons) {
+  const payload = { chat_id: chatId, message_id: msgId, text: text, parse_mode: 'HTML', disable_web_page_preview: true };
+  if (buttons) payload.reply_markup = { inline_keyboard: buttons };
+  return telegramApi_('editMessageText', payload);
 }
 
 // Telegram caps a message at 4096 characters, so long lists go out in parts, split between lines.
@@ -2670,7 +2732,7 @@ function addDays_(iso, n) {
 function niceDate_(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
   if (!m) return String(iso);
-  return Number(m[3]) + ' ' + 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[Number(m[2]) - 1] + ' ' + m[1];
+  return Number(m[3]) + ' ' + MONTHS[Number(m[2]) - 1] + ' ' + m[1];
 }
 
 // Same rule as parseWindow in js/format.js: "2024–2030" → { from: 2024, to: 2030 }, anything else → null.
@@ -2685,7 +2747,12 @@ function parseWindow_(text) {
 // Same as fold in js/format.js: lower case without accents.
 function fold_(s) { return String(s === null || s === undefined ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
 function escH_(s) { return String(s === null || s === undefined ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-function money_(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+// Like the website's money(): "1,250" for a whole amount, else cents: "4.99", "45.50".
+function money_(n) {
+  const cents = Math.round(n * 100);
+  const text = cents % 100 ? (cents / 100).toFixed(2) : String(cents / 100);
+  return text.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
 
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);

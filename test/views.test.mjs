@@ -93,11 +93,13 @@ test("list: an on-order bottle has Arrived but no Opened one", () => {
     { id: "k", producer: "Duroche", wine: "Vosne", vintage: 2018, status: "In cellar" },
     { id: "g", producer: "Gros", wine: "Moulin-à-Vent", vintage: 2022, status: "On order", arrival: "Collect" },
   ];
-  const html = listHTML({ q: "", filter: "All", owner: true, consumed: [], cellar });
+  // The wording comes from Code.gs (settings.arrival), so the page always says what the bot says.
+  const settings = { arrival: { Collect: { due: "Collect by", done: "Collected" }, "": { due: "Due", done: "Arrived" } } };
+  const html = listHTML({ q: "", filter: "All", owner: true, consumed: [], cellar, settings });
   assert.match(html, /data-act="drink" data-id="k"/);
   assert.doesNotMatch(html, /data-act="drink" data-id="g"/);
   assert.match(html, /data-act="arrived" data-id="g">Collected/);
-  const timed = listHTML({ q: "", filter: "All", owner: true, consumed: [], cellar: [{ ...cellar[1], collectBy: "2026-11-27", collectTime: "15:00" }] });
+  const timed = listHTML({ q: "", filter: "All", owner: true, consumed: [], settings, cellar: [{ ...cellar[1], collectBy: "2026-11-27", collectTime: "15:00" }] });
   assert.match(timed, /Collect by 27 Nov 2026, 15:00/);
 });
 

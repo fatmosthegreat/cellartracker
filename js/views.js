@@ -181,7 +181,7 @@ export function listHTML(state) {
     html += `<section class="group"><h2 class="section-title">${s.title}<span class="count">${n} bottle${n === 1 ? "" : "s"}</span></h2>`;
     if (s.status === "Consumed" && !q) html += historyHTML(state.consumed, new Date(), currency);
     html += items.length
-      ? `<ol class="list">${items.map(w => entryHTML(w, s.source, state.owner, lists)).join("")}</ol>`
+      ? `<ol class="list">${items.map(w => entryHTML(w, s.source, state.owner, lists, state.settings)).join("")}</ol>`
       : `<p class="empty">${q ? "Nothing matches your search." : "Nothing here yet."}</p>`;
     html += "</section>";
   }
@@ -237,7 +237,13 @@ export function tastingHTML(w, currency = "", lists = FALLBACK_LISTS) {
     ${w.notes ? `<p class="ts-notes">${esc(w.notes)}</p>` : `<p class="empty" data-needs="tastingNotes">No tasting notes.</p>`}`;
 }
 
-function entryHTML(w, source, owner, lists) {
+// How a bottle on order arrives, in the bot's words: Code.gs sends them in settings.arrival.
+function arrivalWords(w, settings) {
+  const words = (settings && settings.arrival) || {};
+  return { due: "Due", done: "Arrived", ...(words[""] || {}), ...(words[w.arrival] || {}) };
+}
+
+function entryHTML(w, source, owner, lists, settings) {
   const tone = toneOf(w.colour, lists);
   const meta = [];
   const kind = [w.region, w.grape, w.colour].filter(Boolean).join(" · ");
@@ -255,8 +261,8 @@ function entryHTML(w, source, owner, lists) {
     }
     if (w.storage) meta.push(`<span>${esc(w.storage)}</span>`);
     if (w.status === "On order") {
-      const due = { Collect: "Collect by", Delivery: "Delivery by" }[w.arrival] || "Due";
-      if (w.collectBy) meta.push(`<span>${due} ${esc(formatDate(w.collectBy))}${w.collectTime ? `, ${esc(w.collectTime)}` : ""}</span>`);
+      const due = arrivalWords(w, settings).due;
+      if (w.collectBy) meta.push(`<span>${esc(due)} ${esc(formatDate(w.collectBy))}${w.collectTime ? `, ${esc(w.collectTime)}` : ""}</span>`);
       else if (w.arrival) meta.push(`<span>${esc(w.arrival)}</span>`);
     }
   }
@@ -267,7 +273,7 @@ function entryHTML(w, source, owner, lists) {
   const actions = !owner ? "" : `<div class="actions">
       <button class="btn" type="button" data-act="edit" data-id="${id}">Edit</button>
       ${source === "cellar" ? `<button class="btn" type="button" data-act="more" data-id="${id}">+1 bottle</button>` : ""}
-      ${source === "cellar" && w.status === "On order" ? `<button class="btn" type="button" data-act="arrived" data-id="${id}">${{ Collect: "Collected", Delivery: "Delivered" }[w.arrival] || "Arrived"}</button>` : ""}
+      ${source === "cellar" && w.status === "On order" ? `<button class="btn" type="button" data-act="arrived" data-id="${id}">${esc(arrivalWords(w, settings).done)}</button>` : ""}
       ${source === "cellar" && w.status === "In cellar" ? `<button class="btn" type="button" data-act="drink" data-id="${id}">Opened one</button>` : ""}
     </div>`;
 
