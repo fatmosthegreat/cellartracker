@@ -209,12 +209,31 @@ function openEditor(found) {
   del.removeAttribute("data-armed");
   del.textContent = "Delete";
   $("#ed-more").open = !!found;
-  resetAi();
-  $("#ai-toggle").hidden = !!found || isDemo;  // demo mode has no AI key behind it
+  // Adding opens on the ✨ panel with the fields folded away, every time. Editing, and demo mode
+  // (no AI key behind it), open straight on the fields.
+  const aiFirst = !found && !isDemo;
+  resetAi(aiFirst);
+  $("#ed-manual").hidden = !aiFirst;
+  showFields(!aiFirst);
   remember($("#editor"));
   $("#editor").showModal();
-  if (!found) $("#f-producer").focus();
+  if (aiFirst) $("#ai-text").focus();
+  else if (!found) $("#f-producer").focus();
 }
+
+// Unfolds (or folds) the fields under "Fill in yourself". Save only shows with them, so a bottle
+// is never saved from fields you can't see.
+function showFields(show) {
+  $("#ed-fields").classList.toggle("folded", !show);
+  $("#ed-save").hidden = !show;
+  $("#ed-manual").setAttribute("aria-expanded", String(show));
+}
+
+$("#ed-manual").addEventListener("click", () => {
+  const show = $("#ed-fields").classList.contains("folded");
+  showFields(show);
+  if (show) $("#f-producer").focus();
+});
 
 // Collect or delivery and Due by only matter for a bottle on order.
 function showOrderFields() {
@@ -230,9 +249,8 @@ $("#f-status").addEventListener("change", showOrderFields);
 
 let aiPhoto = null;  // { media_type, data } once shrunk, or null
 
-function resetAi() {
-  $("#ai-panel").hidden = true;
-  $("#ai-toggle").setAttribute("aria-expanded", "false");
+function resetAi(open) {
+  $("#ai-panel").hidden = !open;
   $("#ai-text").value = "";
   setPhoto(null);
   aiStatus("");
@@ -294,6 +312,7 @@ async function fillWithAi(strong) {
     form.elements.colour.value = colour;
     // Only what the AI found: a blank answer never wipes what you typed.
     for (const k of ["producer", "wine", "vintage", "colour", "grape", "region"]) if (w[k]) form.elements[k].value = w[k];
+    showFields(true);  // unfold, so you check what it filled before Save
     $("#ed-more").open = true;
     aiStatus("Filled in. Check it, add the drinking window, then Save.", false, !strong);
     $("#f-window").focus();
@@ -304,13 +323,6 @@ async function fillWithAi(strong) {
     updateAiGo();
   }
 }
-
-$("#ai-toggle").addEventListener("click", () => {
-  const opening = $("#ai-panel").hidden;
-  $("#ai-panel").hidden = !opening;
-  $("#ai-toggle").setAttribute("aria-expanded", String(opening));
-  if (opening) $("#ai-text").focus();
-});
 
 $("#ai-photo").addEventListener("change", async e => {
   const file = e.target.files[0];

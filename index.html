@@ -68,6 +68,29 @@
 <dialog id="editor" aria-labelledby="ed-title">
   <form class="dlg" id="ed-form" novalidate>
     <h3 id="ed-title">Add a bottle</h3>
+    <!-- ✨ Adding (logged in, not demo mode) opens here, with the fields folded away below
+         (js/app.js). No name attributes, so readFields() never sends these with the bottle. -->
+    <div class="ai-panel" id="ai-panel" hidden>
+      <p class="ai-intro">Type the wine or take a photo of its label, and the details fill in for you.</p>
+      <div class="ai-row">
+        <input id="ai-text" type="text" maxlength="200" autocomplete="off" aria-label="Describe the wine" placeholder="e.g. rousseau gevrey 2019, or a note for the photo">
+        <label class="ai-cam" for="ai-photo" title="Take or choose a photo">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-2.5h6L17 7h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.6"/></svg>
+          <span class="sr-only">Take or choose a photo</span>
+        </label>
+        <input id="ai-photo" class="sr-only" type="file" accept="image/*">
+        <button type="button" class="btn primary" id="ai-go">Fill in</button>
+      </div>
+      <div class="ai-thumb" id="ai-thumb" hidden>
+        <img alt="The photo you chose">
+        <button type="button" class="btn" id="ai-unphoto">Remove photo</button>
+      </div>
+      <p class="ai-status" id="ai-status" role="status"></p>
+    </div>
+    <button type="button" class="ed-manual" id="ed-manual" aria-expanded="false" aria-controls="ed-fields" hidden>
+      Fill in yourself <span class="arrow" aria-hidden="true">▾</span></button>
+    <!-- Folded with a class, not `hidden`, so readFields() and the "Discard your changes?" check still see them. -->
+    <div class="ed-fields" id="ed-fields">
     <div class="field"><label for="f-producer">Producer</label>
       <input id="f-producer" name="producer" autocomplete="off" list="producers" placeholder="Domaine Duroche"></div>
     <div class="field"><label for="f-wine">Wine</label>
@@ -124,30 +147,9 @@
           <span>📌 Pin to the graph<small>Up to 5, shown first under All in When to open.</small></span></label>
       </div>
     </details>
-    <!-- No name attributes here, so readFields() never sends these with the bottle. -->
-    <div class="ai-panel" id="ai-panel" hidden>
-      <div class="ai-row">
-        <input id="ai-text" type="text" maxlength="200" autocomplete="off" aria-label="Describe the wine" placeholder="e.g. rousseau gevrey 2019, or a note for the photo">
-        <label class="ai-cam" for="ai-photo" title="Take or choose a photo">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-2.5h6L17 7h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.6"/></svg>
-          <span class="sr-only">Take or choose a photo</span>
-        </label>
-        <input id="ai-photo" class="sr-only" type="file" accept="image/*">
-        <button type="button" class="btn primary" id="ai-go">Fill in</button>
-      </div>
-      <div class="ai-thumb" id="ai-thumb" hidden>
-        <img alt="The photo you chose">
-        <button type="button" class="btn" id="ai-unphoto">Remove photo</button>
-      </div>
-      <p class="ai-status" id="ai-status" role="status"></p>
     </div>
     <p class="form-error" role="alert"></p>
     <div class="dlg-foot">
-      <!-- ✨ Fill in with AI: only when adding, logged in, and not in demo mode (js/app.js). -->
-      <button type="button" class="ai-toggle" id="ai-toggle" aria-expanded="false" aria-controls="ai-panel" title="Fill in with AI" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9z"/><path d="M19 14l.9 2.6 2.6.9-2.6.9L19 21l-.9-2.6-2.6-.9 2.6-.9z"/></svg>
-        <span class="sr-only">Fill in with AI</span>
-      </button>
       <button type="button" class="btn danger" id="ed-delete">Delete</button>
       <span class="spacer"></span>
       <button type="button" class="btn" data-close>Cancel</button>

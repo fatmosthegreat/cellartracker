@@ -233,19 +233,24 @@ details[open] summary { margin-bottom: 12px; }
 .form-error { color: var(--late); font-size: .88rem; margin: 0; }
 .form-error:empty { display: none; }
 
-/* ✨ Fill in with AI: on phones the button sits at the bottom left of the Add dialog, its panel just above */
+/* ✨ Add a bottle opens on the AI panel under the title; the fields fold away below it until
+   "Fill in yourself" or the AI fills them in (js/app.js). Editing opens straight on the fields. */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.ai-toggle, .ai-cam {
+.ed-fields { display: grid; gap: 14px; }
+.ed-fields.folded { display: none; }
+.ed-manual { justify-self: start; font: inherit; font-size: .9rem; font-weight: 600; background: none; border: 0; padding: 2px 0; color: var(--ink); cursor: pointer; }
+.ed-manual .arrow { display: inline-block; transition: transform .15s; }
+.ed-manual[aria-expanded="true"] .arrow { transform: rotate(180deg); }
+.ed-manual:focus-visible { outline: 2px solid var(--claret); outline-offset: 2px; }
+.ai-cam {
   display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; cursor: pointer;
-  border: 1px solid var(--rule); border-radius: 50%; background: var(--paper); color: var(--claret);
+  border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); color: var(--ink);
 }
-.ai-toggle svg { width: 22px; height: 22px; fill: currentColor; }
-.ai-toggle[aria-expanded="true"] { background: var(--claret); border-color: var(--claret); color: var(--on-claret); }
-.ai-cam { border-radius: 8px; color: var(--ink); }
 .ai-cam svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
 .ai-cam.has-photo { background: var(--claret); border-color: var(--claret); color: var(--on-claret); }
-.ai-toggle:focus-visible, .ai-cam:focus-within { outline: 2px solid var(--claret); outline-offset: 2px; }
+.ai-cam:focus-within { outline: 2px solid var(--claret); outline-offset: 2px; }
 .ai-panel { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--rule); border-radius: 12px; background: var(--paper); }
+.ai-intro { margin: 0; font-size: .88rem; color: var(--muted); }
 .ai-row { display: flex; gap: 8px; align-items: center; }
 .ai-row input[type="text"] {
   flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 9px 11px;
@@ -258,13 +263,6 @@ details[open] summary { margin-bottom: 12px; }
 .ai-status:empty { display: none; }
 .ai-status.error { color: var(--late); }
 .ai-status .linkbtn { margin-left: 4px; }
-/* On wider screens the button sits beside the title instead, with the panel under the title. */
-@media (min-width: 521px) {
-  #ed-form { position: relative; }
-  #ed-form > h3 { order: -2; padding-right: 52px; }
-  #ed-form > .ai-panel { order: -1; }
-  #ai-toggle { position: absolute; top: 18px; right: 22px; }
-}
 
 /* Tasting card */
 #ts-body { display: grid; gap: 12px; }

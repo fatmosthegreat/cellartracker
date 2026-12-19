@@ -25,7 +25,7 @@ It's set out like a restaurant wine list: what's in the cellar, what's on its wa
 
 **For me, the owner**
 - **Editing:** add, edit, record opened bottles and mark orders as arrived from the page, after logging in with a passkey. Quick changes like +1 bottle can be undone from the message that confirms them, and a half-filled form asks before it's closed.
-- **✨ Fill in with AI:** when adding a bottle, type a rough name (spelling mistakes are fine) or take or choose a photo of the label (shown as a preview you can remove), and the form fills in the producer, wine, vintage, colour, grape and region it finds, without wiping anything you've typed, ready to check and save.
+- **✨ Fill in with AI:** Add a bottle opens on it, ready to type ("Fill in yourself" opens the form instead): type a rough name (spelling mistakes are fine) or take or choose a photo of the label (shown as a preview you can remove), and the form fills in the producer, wine, vintage, colour, grape and region it finds, without wiping anything you've typed, ready to check and save.
 - **Hide from friends:** keep particular bottles out of the public list.
 - **⚙️ Settings:** choose what friends see: prices, where a bottle is, order details, cellar notes and tasting notes can each be hidden. Hidden details are never sent to anyone who isn't logged in; a hidden price shows as **. Prices are hidden to start with.
 - **Telegram bot:**
