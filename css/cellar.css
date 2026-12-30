@@ -37,6 +37,12 @@
   }
 }
 
+/* A wine's colour, everywhere it shows (years, dots, bars): the one place a tone becomes a colour.
+   data-tone comes from the colourTone column of the Lists tab in the sheet. */
+[data-tone] { --tone: var(--claret); }
+[data-tone="white"] { --tone: var(--straw); }
+[data-tone="rose"] { --tone: var(--rose); }
+
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--body); }
@@ -76,17 +82,14 @@ h1 em { font-style: italic; color: var(--claret); }
 .tl { display: grid; grid-template-columns: minmax(7rem, 10.5rem) 1fr; column-gap: 14px; }
 .tl-row { display: contents; }
 .tl-label { font-size: .8rem; color: var(--muted); padding: 5px 0; line-height: 1.25; align-self: center; }
-.tl-label b { font-family: var(--display); font-weight: 600; font-size: .95rem; color: var(--claret); margin-right: 3px; }
+.tl-label b { font-family: var(--display); font-weight: 600; font-size: .95rem; color: var(--tone); margin-right: 3px; }
 .tl-track { position: relative; min-height: 32px; }
 .tl-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--rule); opacity: .7; }
 .tl-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); z-index: 2; }
 .tl-bar {
   position: absolute; top: 50%; height: 12px; transform: translateY(-50%); z-index: 1;
-  border-radius: 6px; background: var(--claret); border: 2px solid var(--claret);
+  border-radius: 6px; background: var(--tone); border: 2px solid var(--tone);
 }
-/* data-tone comes from the colourTone column of the Lists tab in the sheet. */
-.tl-bar[data-tone="white"] { background: var(--straw); border-color: var(--straw); }
-.tl-bar[data-tone="rose"] { background: var(--rose); border-color: var(--rose); }
 .tl-bar.hold { background: transparent; }        /* not ready: an outline you're waiting to fill */
 .tl-bar.late { opacity: .35; }
 .tl-axis .tl-track { min-height: 26px; border-top: 1px solid var(--ink); }
@@ -125,12 +128,10 @@ h1 em { font-style: italic; color: var(--claret); }
 .list { list-style: none; margin: 0; padding: 0; }
 .entry { display: grid; grid-template-columns: 4.4rem 1fr; gap: 0 16px; padding: 16px 0; border-bottom: 1px solid var(--rule); }
 .vin {
-  font-family: var(--display); font-size: 2rem; line-height: 1; color: var(--claret);
+  font-family: var(--display); font-size: 2rem; line-height: 1; color: var(--tone);
   font-variant-numeric: lining-nums tabular-nums; padding-top: 1px;
 }
 .vin.nv { font-size: 1.4rem; font-style: italic; padding-top: 6px; }
-/* White-wine years in straw, matching the swatch and timeline bar. */
-.vin[data-tone="white"], .tl-label b[data-tone="white"], .ts-vin[data-tone="white"] { color: var(--straw); }
 .body { min-width: 0; }
 .line { display: flex; align-items: flex-end; align-items: last baseline; gap: 8px; }
 .title { min-width: 0; overflow-wrap: anywhere; }
@@ -142,9 +143,7 @@ h1 em { font-style: italic; color: var(--claret); }
 .dots { flex: 1 1 24px; min-width: 24px; border-bottom: 2px dotted var(--rule); transform: translateY(-.3em); }
 .price { font-variant-numeric: tabular-nums; font-weight: 500; white-space: nowrap; }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 5px; font-size: .82rem; color: var(--muted); }
-.swatch { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--claret); }
-.swatch[data-tone="white"] { background: var(--straw); }
-.swatch[data-tone="rose"] { background: var(--rose); }
+.swatch { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--tone); }
 .rating { font-family: var(--display); font-size: 1rem; color: var(--ink); }
 .rating small { font-family: var(--body); font-size: .7rem; color: var(--muted); }
 .pill {
@@ -158,9 +157,7 @@ h1 em { font-style: italic; color: var(--claret); }
 .notes { font-size: .92rem; color: var(--muted); margin: 8px 0 0; max-width: 60ch; }
 /* Consumed bottles open a tasting card, so the list just shows a one-line preview of the notes. */
 /* Consumed bottles: the whole row lights up in a pale wash of the wine's colour on hover. */
-.entry.consumed { cursor: pointer; --tone: var(--claret); margin: 0 -12px; padding-left: 12px; padding-right: 12px; border-radius: 6px; transition: background-color .15s; }
-.entry.consumed[data-tone="white"] { --tone: var(--straw); }
-.entry.consumed[data-tone="rose"] { --tone: var(--rose); }
+.entry.consumed { cursor: pointer; margin: 0 -12px; padding-left: 12px; padding-right: 12px; border-radius: 6px; transition: background-color .15s; }
 .entry.consumed:hover, .entry.consumed:has(.entry-open:focus-visible) { background: color-mix(in srgb, var(--tone) 14%, transparent); }
 .entry-open { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
 .entry.consumed .notes { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden; }
@@ -248,9 +245,7 @@ details[open] summary { margin-bottom: 12px; }
 .sp-bars ul > li { display: grid; grid-template-columns: minmax(0, 9em) 1fr auto; align-items: center; gap: 10px; font-size: .88rem; }
 .sp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-bar { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--rule) 60%, transparent); overflow: hidden; }
-.sp-bar i { display: block; height: 100%; border-radius: 4px; background: var(--claret); }
-.sp-bar[data-tone="white"] i { background: var(--straw); }
-.sp-bar[data-tone="rose"] i { background: var(--rose); }
+.sp-bar i { display: block; height: 100%; border-radius: 4px; background: var(--tone); }
 .sp-n { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .82rem; min-width: 6.2em; text-align: right; }
 .sp-wines { margin: 0; padding-left: 1.3em; display: grid; gap: 6px; font-size: .9rem; }
 .sp-wines .wname { font-style: italic; }
@@ -295,7 +290,7 @@ details[open] summary { margin-bottom: 12px; }
 #ts-body .eyebrow { margin: 0; }
 #ts-body h3 .producer { font-size: .78em; }
 #ts-body h3 .wname { font-size: .8em; }
-.ts-vin { color: var(--claret); }
+.ts-vin { color: var(--tone); }
 .ts-rating { font-family: var(--display); font-size: 2.6rem; line-height: 1; margin: 2px 0; }
 .ts-rating small { font-family: var(--body); font-size: .9rem; color: var(--muted); }
 .ts-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 18px; margin: 0; font-size: .9rem; }

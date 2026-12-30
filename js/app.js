@@ -664,4 +664,5 @@ document.title = config.cellarName;
 $("#title").innerHTML = titleHTML();
 $("#demo-note").hidden = !isDemo;
 render();
+document.documentElement.dataset.started = "";  // from here on, js/boot.js leaves errors alone
 refresh();

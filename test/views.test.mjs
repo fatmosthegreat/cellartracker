@@ -2,6 +2,7 @@
 // Run with: node --test   (needs Node 22+, which loads these ES modules without a build step)
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { historyHTML, tastingHTML, listHTML, listedCount, timelineHTML, toneOf, visibilityHTML, statsHTML, statsPageHTML, FALLBACK_LISTS } from "../js/views.js";
 
 const NOW = new Date(2026, 10, 23);  // 23 Nov 2026
@@ -319,4 +320,10 @@ test("Watchlist section: after On order, with where the lowest price was seen; b
   const print = sections => ({ ...state, print: { sections, now: false } });
   assert.deepEqual(listedCount(print(["In cellar", "Watchlist"])), { bottles: 2, watched: 2 });
   assert.deepEqual(listedCount(print(["In cellar"])), { bottles: 2, watched: 0 });
+});
+
+test("js/boot.js refreshes every script the page uses, so a new file can't be forgotten", () => {
+  const dir = new URL("../js/", import.meta.url);
+  const boot = readFileSync(new URL("boot.js", dir), "utf8");
+  for (const f of readdirSync(dir).filter(f => f !== "boot.js")) assert.ok(boot.includes(`"${f.replace(/\.js$/, "")}"`), f);
 });
