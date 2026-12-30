@@ -394,7 +394,7 @@ test('/cellar lists every bottle by status, and plain text searches ignoring acc
   const found = sent(say('romanee duroche'));
   assert.match(found, /Duroche/);
   assert.doesNotMatch(found, /Coudray/);
-  assert.match(sent(say('/search@TheCellar_bot ROMANÉE')), /Coudray-Bizot/);
+  assert.match(sent(say('/search@example_bot ROMANÉE')), /Coudray-Bizot/);
   assert.match(sent(say('/search nothing-like-this')), /Nothing in the cellar matches/);
   assert.match(sent(say('/explode')), /I don't know \/explode/);
 });

@@ -33,7 +33,21 @@ What's in the cellar, what's on its way, and what's been opened.
 | 🖨️ **Print a wine list** | A clean, menu-style printout of any part of the cellar |
 | 📱 **Keep it on your phone** | Add to Home Screen opens it full-screen, in light or dark mode |
 
-Visitors can look but not change anything. Some details, such as prices, only show when I choose to share them.
+## Who can do what
+
+| | Anyone with the page's link | Invited guests on Telegram | Me |
+|---|:---:|:---:|:---:|
+| Browse, search and see stats | ✅ | ✅ | ✅ |
+| Print the list | ✅ | | ✅ |
+| See prices, notes, locations, order details and the Watchlist | If I share them | If I share them | ✅ |
+| See bottles I've hidden | | | ✅ |
+| Suggest a wine | | ✅ | |
+| Add, edit, open, rate or delete bottles | | | ✅ |
+| Get reminders | | | ✅ |
+
+- **Visitors** need no account or login: just open the link.
+- **Guests on Telegram** are a few friends I've invited myself. The bot is private and doesn't answer anyone else.
+- **I** log in on the page with a passkey, under *Owner login* at the bottom.
 
 <div align="center">
 <table>
@@ -178,7 +192,7 @@ I look after the cellar from the page itself, or by messaging a Telegram bot.
   - a drinking window opens, or has about six months left
   - an order is due tomorrow or today
   - once a week, for orders that are overdue or have no date
-- **Guests:** friends join by sending the bot a phrase I give them.
+- **Guests:** by invitation only. The bot ignores everyone else.
   - They see only what visitors to the page see: no hidden bottles, and no hidden prices or notes.
   - They can't change anything, and each has a small daily and monthly allowance of AI look-ups.
 
