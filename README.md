@@ -41,8 +41,9 @@ What's in the cellar, what's on its way, and what's been opened.
 | Print the list | ✅ | | ✅ |
 | See prices, notes, locations, order details and the Watchlist | If I share them | If I share them | ✅ |
 | See bottles I've hidden | | | ✅ |
-| Suggest a wine | | ✅ | |
-| Add, edit, open, rate or delete bottles | | | ✅ |
+| Suggest a wine from a photo of its label or a rough name, read by AI | | ✅ | |
+| Add bottles the same way, with AI | | | ✅ |
+| Edit, open, rate or delete bottles | | | ✅ |
 | Get reminders | | | ✅ |
 
 - **Visitors** need no account or login: just open the link.
@@ -175,7 +176,7 @@ I look after the cellar from the page itself, or by messaging a Telegram bot.
 
 | Command | What it does |
 |---|---|
-| `/suggest 2019 rousseau gevrey`, or 📷 *a photo of a label* | Suggest a wine. I get it with 👀 Watch and ❌ Ignore |
+| `/suggest 2019 rousseau gevrey`, or 📷 *a photo of a label* | Suggest a wine. AI works out which one it is, and I get it with 👀 Watch and ❌ Ignore |
 
 </details>
 
