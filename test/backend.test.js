@@ -2265,3 +2265,18 @@ test('rating from the bot: after 🍷 Yes, opened, a reply like "8.5 lovely, sti
   assert.equal(r('11 nice'), null);
   assert.equal(r('lovely'), null);
 });
+
+test('blank Lists and Settings tabs fall back to the defaults, and a cellar with only its header is empty', () => {
+  const { ok, tab } = freshCellar();
+  tab('Lists').rows = [];
+  tab('Settings').rows = [];
+  tab('Cellar').rows.length = 1;
+  const res = ok('list');
+  assert.ok(res.lists.grapes.includes('Pinot Noir'));
+  assert.equal(res.settings.currency, 'S$');
+  assert.deepEqual(res.settings.hidden, []);
+  assert.deepEqual(res.settings.visibility.hidden, ['price', 'watchlist'], 'still private');
+  assert.deepEqual(res.cellar, []);
+  ok('create', { wine: { producer: 'Roulot', wine: 'Meursault' } });
+  assert.equal(ok('list').cellar.length, 1);
+});

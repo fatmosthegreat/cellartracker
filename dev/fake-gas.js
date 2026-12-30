@@ -29,6 +29,8 @@ function createFakeGas() {
     }
     getMaxRows() { return Math.max(1000, this.rows.length); }
     getRange(row, col, numRows, numCols) { return new Range(this, row, col, numRows || 1, numCols || 1); }
+    // Like Apps Script: A1 to the last cell with anything in it (at least A1).
+    getDataRange() { return new Range(this, 1, 1, Math.max(this.getLastRow(), 1), Math.max(this.getLastColumn(), 1)); }
     deleteRow(row) { this.rows.splice(row - 1, 1); }
     setFrozenRows() { return this; }
     hideSheet() { this.hidden = true; return this; }

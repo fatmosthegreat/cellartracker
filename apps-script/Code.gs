@@ -28,7 +28,7 @@ const API_VERSION = 1;
 
 // Change this whenever you change this file. status() compares it with the deployed web app's,
 // so you can tell when the web app is still running an older version.
-const BUILD = '2026-12-30.7';
+const BUILD = '2026-12-30.8';
 
 const SCHEMA = {
   Cellar: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'window', 'bottles', 'status',
@@ -629,14 +629,18 @@ function sameWine_(t, w) {
 let READS_ = {};
 function freshReads_() { READS_ = {}; }
 
+// Everything in a tab, as shown in the sheet: one request. Asking for the last row, the last column
+// and then the cells is three, and each trip to the sheet is slow (this was most of a page's wait).
+function wholeTab_(sh) { return sh.getDataRange().getDisplayValues(); }
+
 // A tab plus where each schema field sits in it, looked up by header name. The header and the
 // rows come from a single read.
 function table_(name) {
   if (READS_[name]) return READS_[name];
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
   if (!sh) throw new Error('No "' + name + '" tab. Run setup() in the script editor.');
-  const width = Math.max(sh.getLastColumn(), 1);
-  const values = sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), width).getDisplayValues();
+  const values = wholeTab_(sh);
+  const width = values[0].length;
   const header = values[0].map(trim_);
   const col = {};
   header.forEach(function (h, i) { if (h && !(h in col)) col[h] = i; });
@@ -649,10 +653,7 @@ function table_(name) {
 }
 
 function readRows_(t) {
-  if (!t.rows) {
-    const last = t.sh.getLastRow();
-    t.rows = last < 2 ? [] : rowsFrom_(t, t.sh.getRange(2, 1, last - 1, t.width).getDisplayValues());
-  }
+  if (!t.rows) t.rows = rowsFrom_(t, wholeTab_(t.sh).slice(1));
   return t.rows;
 }
 
@@ -806,8 +807,9 @@ function writeSetting_(key, value) {
 // index (0-based, ignoring case), or -1. null if the tab is missing or empty.
 function lookupTab_(name) {
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
-  if (!sh || sh.getLastRow() < 1) return null;
-  const v = sh.getRange(1, 1, sh.getLastRow(), Math.max(sh.getLastColumn(), 1)).getDisplayValues();
+  if (!sh) return null;
+  const v = wholeTab_(sh);
+  if (v.length === 1 && v[0].join('') === '') return null;  // an empty tab reads as one blank cell
   const head = v[0].map(function (h) { return trim_(h).toLowerCase(); });
   return { sh: sh, width: head.length, rows: v.slice(1), at: function (h) { return head.indexOf(h.toLowerCase()); } };
 }
