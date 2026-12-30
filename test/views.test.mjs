@@ -2,7 +2,7 @@
 // Run with: node --test   (needs Node 22+, which loads these ES modules without a build step)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { historyHTML, tastingHTML, listHTML, listedBottles, timelineHTML, toneOf, visibilityHTML, statsHTML, FALLBACK_LISTS } from "../js/views.js";
+import { historyHTML, tastingHTML, listHTML, listedBottles, timelineHTML, toneOf, visibilityHTML, statsHTML, statsPageHTML, FALLBACK_LISTS } from "../js/views.js";
 
 const NOW = new Date(2026, 10, 23);  // 23 Nov 2026
 const drunk = [
@@ -229,4 +229,32 @@ test("graph chips: All first (pinned on top, Show N more past 5); the others onl
   const many = Array.from({ length: 7 }, (_, i) => wine("C" + i, "2020-2026"));
   assert.equal(shown(timelineHTML(many, NOW, undefined, "closing")).length, 5);
   assert.equal(more(timelineHTML(far.slice(0, 5), NOW)), undefined);
+});
+
+test("stats page: draws the server's figures; no Value part when it isn't sent; names are escaped", () => {
+  const by = { colour: [{ name: "Red", bottles: 4, pct: 80 }, { name: "White", bottles: 1, pct: 20 }], grape: [{ name: "<b>Gamay</b>", bottles: 1, pct: 20 }], region: [] };
+  const figures = {
+    collection: { inCellar: 4, onOrder: 1, readiness: { now: 3, hold: 1, late: 0, none: 0 }, by },
+    consumption: { opened: 0, by: { colour: [], grape: [], region: [] } },
+    ratings: null,
+  };
+  const friend = statsPageHTML(figures, { currency: "S$" });
+  assert.match(text(friend), /4 in the cellar 1 on order/);
+  assert.match(text(friend), /3 drink now 1 to hold/);
+  assert.match(friend, /data-tone="white"><i style="width:20%">/);
+  assert.match(friend, /&lt;b&gt;Gamay&lt;\/b&gt;/);
+  assert.match(text(friend), /Nothing opened yet\. .*No rated bottles yet\./);
+  assert.doesNotMatch(friend, /Value|S\$/);
+
+  const value = { total: 843, count: 5, unpriced: 1, mean: 168.6, median: 150, modes: null, min: 88, max: 313, sd: 75.88,
+    expensive: 244.48, splurge: 320.36, above: [{ id: "c", vintage: 2020, producer: "Coudray-Bizot", wine: "La Croix Rameau", price: 313, bottles: 1 }] };
+  const ratings = { count: 1, mean: 9, median: 9, modes: null, top: [{ id: "p", vintage: 2024, producer: "Penfolds", wine: "Bin 128", rating: 9 }],
+    by: { colour: [{ name: "Red", avg: 9, count: 1 }], grape: [], region: [] } };
+  const mine = text(statsPageHTML({ ...figures, ratings, value }, { currency: "S$" }));
+  assert.match(mine, /Mean 9\.0\/10 Median 9\.0\/10 Mode — \(all unique\)/);
+  assert.match(mine, /Top rated 2024 Penfolds Bin 128 9\/10/);
+  assert.match(mine, /S\$843 total 5 bottles 1 bottle without a price, not counted/);
+  assert.match(mine, /Mean S\$168\.60 .*Range S\$88 – S\$313 .*Std dev \( ?σ ?\) S\$75\.88 Expensive \(\+1 ?σ ?\) S\$244\.48 Splurge \(\+2 ?σ ?\) S\$320\.36/);
+  assert.match(mine, /Above \+1 ?σ 2020 Coudray-Bizot La Croix Rameau S\$313/);
+  assert.match(statsPageHTML(null), /Working it out/);
 });

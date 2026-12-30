@@ -29,7 +29,8 @@
   <header class="masthead">
     <p class="eyebrow">Cellar list<span data-needs="price"> · Prices paid per bottle</span></p>
     <h1 id="title">Cellar</h1>
-    <div class="stats" id="stats"></div>
+    <div class="stats-row"><div class="stats" id="stats"></div>
+      <button class="linkbtn stats-more" id="stats-link" type="button">More stats</button></div>
     <p class="demo-note" id="demo-note" hidden>Demo mode: changes reset when you reload. Set <code>apiUrl</code> in <code>js/config.js</code> to use your Google Sheet.</p>
   </header>
 
@@ -220,6 +221,18 @@
       <button type="button" class="btn" data-close>Cancel</button>
       <button type="submit" class="btn primary" id="pr-go">Print</button></div>
   </form>
+</dialog>
+
+<!-- Stats: the figures come from Code.gs's `stats` route (the same as the bot's /stats and /value),
+     worked out from only what this viewer may see. The Value part only comes when prices aren't hidden. -->
+<dialog id="stats-card" aria-labelledby="sp-title">
+  <div class="dlg">
+    <h3 id="sp-title">Stats</h3>
+    <div id="sp-body" aria-live="polite"></div>
+    <p class="form-error" role="alert"></p>
+    <div class="dlg-foot"><span class="spacer"></span>
+      <button type="button" class="btn primary" data-close>Close</button></div>
+  </div>
 </dialog>
 
 <dialog id="login" aria-labelledby="lg-title">

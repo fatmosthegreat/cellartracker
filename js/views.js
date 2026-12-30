@@ -299,3 +299,87 @@ function entryHTML(w, source, owner, lists, settings) {
     </div>
   </li>`;
 }
+
+/* ---------- Stats page ---------- */
+// Draws the figures Code.gs's `stats` route sends (statsFigures_): the same numbers as the bot's
+// /stats and /value. Nothing is worked out here. `value` only arrives when prices aren't hidden
+// from this viewer, so the Value part simply isn't drawn otherwise.
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// "Red  ████████░░  4 · 80%" rows; colours get their tone.
+function barsHTML(title, rows, lists, field) {
+  if (!rows || !rows.length) return "";
+  return `<div class="sp-bars"><h5>${title}</h5><ul>${rows.map(r => `<li>
+    <span class="sp-name">${esc(r.name)}</span>
+    <span class="sp-bar"${field === "colour" ? ` data-tone="${toneOf(r.name, lists)}"` : ""}><i style="width:${Math.max(2, Math.min(100, Number(r.pct) || 0))}%"></i></span>
+    <span class="sp-n">${r.bottles} · ${r.pct}%</span></li>`).join("")}</ul></div>`;
+}
+
+// Average ratings by colour, grape or region.
+function avgHTML(title, rows) {
+  if (!rows || !rows.length) return "";
+  return `<div class="sp-bars"><h5>${title}</h5><ul>${rows.map(r => `<li>
+    <span class="sp-name">${esc(r.name)}</span>
+    <span class="sp-bar"><i style="width:${Math.max(2, Math.min(100, r.avg * 10))}%"></i></span>
+    <span class="sp-n">${r.avg.toFixed(1)}/10 · ${r.count}</span></li>`).join("")}</ul></div>`;
+}
+
+const breakdownsHTML = (by, lists) => [
+  barsHTML("By colour", by.colour, lists, "colour"), barsHTML("By grape", by.grape), barsHTML("By region", by.region),
+].join("");
+
+const wineLine = w => `${esc(w.vintage || "NV")} <span class="producer">${esc(w.producer)}</span> <span class="wname">${esc(w.wine)}</span>`;
+const modesText = (modes, fmt) => modes ? modes.map(fmt).join(", ") : "— (all unique)";
+// σ stays lower case under the uppercase labels (CSS would turn it into Σ).
+const SIGMA = `<span class="nocase">σ</span>`;
+
+export function statsPageHTML(f, { currency = "", lists = FALLBACK_LISTS } = {}) {
+  if (!f) return `<p class="empty">Working it out…</p>`;
+  const c = f.collection, o = f.consumption, r = f.ratings, v = f.value;
+  const ready = c.readiness || {};
+  const windows = [["now", "drink now"], ["hold", "to hold"], ["late", "past their window"], ["none", "with no window"]]
+    .filter(([k]) => ready[k]).map(([k, label]) => `<span class="pill ${k === "none" ? "" : k}">${ready[k]} ${label}</span>`).join("");
+
+  const parts = [`<section class="sp-part">
+    <h4>The cellar</h4>
+    <div class="stats"><span><b>${c.inCellar}</b> in the cellar</span>${c.onOrder ? `<span><b>${c.onOrder}</b> on order</span>` : ""}</div>
+    ${windows ? `<div class="sp-pills">${windows}</div>` : ""}
+    ${breakdownsHTML(c.by, lists)}
+  </section>`];
+
+  parts.push(`<section class="sp-part">
+    <h4>Opened</h4>
+    ${o.opened ? `<div class="stats"><span><b>${o.opened}</b> ${o.opened === 1 ? "bottle" : "bottles"} opened</span></div>${breakdownsHTML(o.by, lists)}`
+      : `<p class="empty">Nothing opened yet.</p>`}
+  </section>`);
+
+  const rating = n => `${Number(n).toFixed(1)}/10`;
+  parts.push(`<section class="sp-part">
+    <h4>Ratings</h4>
+    ${!r ? `<p class="empty">No rated bottles yet.</p>` : `
+      <div class="stats"><span><b>${r.count}</b> rated</span><span>Mean <b>${rating(r.mean)}</b></span><span>Median <b>${rating(r.median)}</b></span>
+        <span>Mode <b>${modesText(r.modes, m => `${m}/10`)}</b></span></div>
+      <div class="sp-bars"><h5>Top rated</h5><ol class="sp-wines">${r.top.map(w => `<li>${wineLine(w)} <b>${esc(w.rating)}/10</b></li>`).join("")}</ol></div>
+      ${avgHTML("By colour", r.by.colour)}${avgHTML("By grape", r.by.grape)}${avgHTML("By region", r.by.region)}`}
+  </section>`);
+
+  if (v) {
+    const cash = n => `${esc(currency)}${money(n)}`;
+    const facts = v.count > 1 ? [
+      ["Mean", cash(v.mean)], ["Median", cash(v.median)], ["Mode", modesText(v.modes, cash)],
+      ["Range", `${cash(v.min)} – ${cash(v.max)}`], [`Std dev (${SIGMA})`, cash(v.sd)],
+      ...(v.sd > 0 ? [[`Expensive (+1${SIGMA})`, cash(v.expensive)], [`Splurge (+2${SIGMA})`, cash(v.splurge)]] : []),
+    ] : [];
+    parts.push(`<section class="sp-part sp-value">
+      <h4>Value</h4>
+      <p class="sub">In the cellar and opened; bottles on order aren't counted.</p>
+      <div class="stats"><span><b>${cash(v.total)}</b> total</span><span><b>${v.count}</b> ${v.count === 1 ? "bottle" : "bottles"}</span>
+        ${v.unpriced ? `<span>${plural(v.unpriced, "bottle")} without a price, not counted</span>` : ""}</div>
+      ${facts.length ? `<dl class="sp-facts">${facts.map(([k, val]) => `<div><dt>${k}</dt><dd>${val}</dd></div>`).join("")}</dl>` : ""}
+      ${v.above && v.above.length ? `<div class="sp-bars"><h5>Above +1${SIGMA}</h5><ol class="sp-wines">${v.above.map(w =>
+        `<li>${wineLine(w)} <b>${cash(w.price)}${w.bottles > 1 ? " each" : ""}</b></li>`).join("")}</ol></div>` : ""}
+    </section>`);
+  }
+  return parts.join("");
+}

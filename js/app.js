@@ -3,7 +3,7 @@
 import { config } from "./config.js";
 import { call, isDemo } from "./api.js";
 import { todayISO, bottleCount, esc } from "./format.js";
-import { titleHTML, statsHTML, timelineHTML, listHTML, listedBottles, tastingHTML, visibilityHTML, SECTIONS, FALLBACK_LISTS } from "./views.js";
+import { titleHTML, statsHTML, timelineHTML, listHTML, listedBottles, tastingHTML, visibilityHTML, statsPageHTML, SECTIONS, FALLBACK_LISTS } from "./views.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
 
@@ -29,6 +29,7 @@ const state = {
   print: null,            // the Print card's choice, only while printing
   graph: null,            // the graph chip picked (All, Opening…); null = All
   graphAll: false,        // "Show all" opened under All
+  figures: null,          // the stats page's figures, until anything else comes back (never saved)
 };
 // Show the last copy straight away; Apps Script takes a second or two to answer.
 const snapshot = isDemo ? null : saved.get(SNAPSHOT);
@@ -42,6 +43,7 @@ if (snapshot) {
 /* ---------- Data ---------- */
 
 function apply(res) {
+  state.figures = null;  // anything may have changed; the stats page asks again
   Object.assign(state, {
     cellar: res.cellar || [], consumed: res.consumed || [], owner: !!res.owner, loaded: true,
     lists: res.lists || state.lists, settings: res.settings || state.settings,
@@ -73,6 +75,7 @@ async function refresh() {
 function logOut() {
   state.token = null;
   state.owner = false;
+  state.figures = null;  // the owner's figures (value, hidden bottles) mustn't outlive the login
   saved.del(TOKEN);
   saved.del(SNAPSHOT);
   state.cellar = state.cellar.filter(w => !w.hidden);
@@ -475,6 +478,30 @@ $("#pr-form").addEventListener("submit", e => {
     render();
   }, { once: true });
   window.print();
+});
+
+/* ---------- Stats ---------- */
+
+// Shows the figures already fetched straight away; otherwise asks Code.gs (a second or two) and
+// draws them when they arrive. They're kept until any other response comes back.
+function drawStats() {
+  $("#sp-body").innerHTML = statsPageHTML(state.figures, { currency: state.settings.currency || "", lists: state.lists });
+}
+
+$("#stats-link").addEventListener("click", async () => {
+  const card = $("#stats-card");
+  $(".form-error", card).textContent = "";
+  drawStats();
+  card.showModal();
+  if (state.figures) return;
+  try {
+    state.figures = (await run("stats")).result;
+    drawStats();
+  } catch (err) {
+    $("#sp-body").innerHTML = "";
+    $(".form-error", card).textContent = /^Unknown action/.test(err.message)
+      ? "The Apps Script is older than this page. Redeploy it (New version) and try again." : err.message;
+  }
 });
 
 /* ---------- ⚙️ Settings (owner only) ---------- */

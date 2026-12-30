@@ -12,6 +12,12 @@ It's set out like a restaurant wine list: what's in the cellar, what's on its wa
 - **When to open:** a timeline of drinking windows, with a line for today, kept short at up to 5 bottles. Chips pick which: *All* (every bottle, the ones pinned from Edit on top, with *Show more* past the first 5), *Opening* next year, *Closing* this year or next, and *Overdue*; those three only show when they have a bottle. Each bottle is marked *Drink now*, *Not ready* or *Past its window*.
 - **Search** by producer, wine, region, grape, colour or vintage. Every word you type must match, so "pinot 2018" finds the 2018 Pinot Noirs, and accents don't matter, so "romanee" finds "Romanée". Start with "notes" to search the tasting notes of opened bottles instead, e.g. "notes corked".
 - **Filters** for everything, In the cellar, On order and Consumed.
+- **Stats:** *More stats* under the totals opens the cellar in numbers.
+  - **The cellar:** what's ready to drink, what to hold, and the split by colour, grape and region.
+  - **Opened bottles:** what you've opened, by the same splits.
+  - **Ratings:** average, median, the top-rated bottles, and average ratings by colour, grape and region.
+  - **Value:** the total, the average, median and spread of prices, and the priciest bottles. It counts bottles in the cellar and already opened, but not ones still on order. Value only shows when prices aren't hidden.
+  - **Same as the Telegram bot:** these are the same figures as the bot's `/stats` and `/value`.
 
 **Bottles already opened**
 - **Consumed:** every bottle opened, newest first.

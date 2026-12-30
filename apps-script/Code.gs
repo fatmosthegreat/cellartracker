@@ -28,7 +28,7 @@ const API_VERSION = 1;
 
 // Change this whenever you change this file. status() compares it with the deployed web app's,
 // so you can tell when the web app is still running an older version.
-const BUILD = '2026-12-20.2';
+const BUILD = '2026-12-30.1';
 
 const SCHEMA = {
   Cellar: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'window', 'bottles', 'status',
@@ -190,6 +190,8 @@ const ROUTES = {
   arrived: { auth: true, write: true, run: function (req) { return arriveWine_(req.id); } },
   identify: { auth: true, run: function (req) { return identifyFromPage_(req.identify); } },
   visibility: { auth: true, write: true, run: function (req) { return setVisibility_(req.hide); } },
+  // The website's stats page. Anyone can ask; each viewer gets figures from only what they can see.
+  stats: { auth: false, run: function (req, owner) { return statsFigures_(owner); } },
 };
 
 /* ============================== Setup (run from the editor) ============================== */
@@ -322,7 +324,8 @@ function handle_(req) {
       return fail({ auth: false, error: req.key ? 'Wrong passkey.' : 'Your login has expired. Log in again.' });
     }
     if (route.auth && !owner) return fail({ auth: false, error: 'Log in to make changes.' });
-    const result = route.write ? withLock_(function () { return route.run(req); }) : route.run(req);
+    // Routes get `owner` too, for those whose answer depends on who's asking (stats).
+    const result = route.write ? withLock_(function () { return route.run(req, owner); }) : route.run(req, owner);
     const snap = snapshot_(owner);
     const look = lookups_();
     return {
@@ -1682,6 +1685,39 @@ function ratingFigures_(recs) {
     }).slice(0, 3),
     byColour: avgBy('colour'), byGrape: avgBy('grape'), byRegion: avgBy('region'),
   };
+}
+
+// The website's stats page: the same figures as /stats and /value, as plain data, built only from
+// what this viewer may see (visibleRecs_: no hidden bottles or hidden fields for friends). `value`
+// is left out entirely when prices are hidden from them. Bottles in it carry only the few fields
+// the page shows, never the whole row.
+function statsFigures_(owner) {
+  const cellar = cellarRecs_(!owner);
+  const consumed = consumedRecs_(!owner);
+  const slim = function (w, extra) {
+    return Object.assign({ id: w.id, vintage: w.vintage, producer: w.producer, wine: w.wine, colour: w.colour }, extra);
+  };
+  const breakdowns = function (recs) {
+    return { colour: breakdown_(recs, 'colour'), grape: breakdown_(recs, 'grape'), region: breakdown_(recs, 'region') };
+  };
+  const out = {
+    collection: { inCellar: bottles_(cellar, STATUS.cellar), onOrder: bottles_(cellar, STATUS.order),
+      readiness: readiness_(cellar), by: breakdowns(cellar) },
+    consumption: { opened: consumed.length, by: breakdowns(consumed) },
+    ratings: null,
+  };
+  const r = ratingFigures_(consumed);
+  if (r) {
+    out.ratings = { count: r.count, mean: r.mean, median: r.median, modes: r.modes,
+      top: r.top.map(function (w) { return slim(w, { rating: Number(w.rating), consumedOn: w.consumedOn }); }),
+      by: { colour: r.byColour, grape: r.byGrape, region: r.byRegion } };
+  }
+  if (!isHidden_('price', owner)) {
+    const v = priceFigures_(valuePool_(cellar, !owner));
+    v.above = v.above.map(function (a) { return slim(a.wine, { price: a.price, bottles: a.bottles }); });
+    out.value = v;
+  }
+  return out;
 }
 
 const STATS_VIEWS = {

@@ -9,10 +9,12 @@ export const bottleCount = w => w.bottles || 1;
 /** For search: lower case without accents, so "romanee" finds "Romanée". */
 export const fold = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
+// Like the bot's money_(): rounded to cents first, so a worked-out 150.00000000000003 is "150".
 export function money(n) {
   if (n === null || n === undefined || n === "") return "";
-  const whole = Number.isInteger(Number(n));
-  return Number(n).toLocaleString(config.locale, { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 });
+  const v = Math.round(Number(n) * 100) / 100;
+  const whole = Number.isInteger(v);
+  return v.toLocaleString(config.locale, { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 });
 }
 
 export function formatDate(iso) {

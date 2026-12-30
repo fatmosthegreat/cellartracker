@@ -2010,3 +2010,41 @@ test('pins: at most 5 cellar bottles, on create or edit; re-saving or unpinning 
   assert.equal(made.cellar.find(w => w.producer === 'Roumier').pinned, true);
   assert.match(String(owner('update', { id: ids[1], wine: { pinned: true } }).error), /pinned 5 already/);
 });
+
+test('stats route: the bot\'s figures as data, from only what the viewer may see', () => {
+  const { ok, friend, byName } = freshCellar();
+  const penfolds = ok('list').consumed[0];
+  ok('update', { id: penfolds.id, wine: { rating: 9 } });
+
+  const mine = ok('stats').result;
+  assert.equal(mine.collection.inCellar, 4);
+  assert.equal(mine.collection.onOrder, 1);
+  assert.equal(mine.consumption.opened, 1);
+  assert.deepEqual(mine.collection.by.colour, [{ name: 'Red', bottles: 4, pct: 80 }, { name: 'White', bottles: 1, pct: 20 }]);
+  assert.equal(mine.ratings.count, 1);
+  assert.equal(mine.ratings.top[0].producer, 'Penfolds');
+  // Value, like /value: in the cellar + opened, never on order (Sample: 150, 140, 152, 313 + 88).
+  assert.equal(mine.value.total, 843);
+  assert.equal(mine.value.count, 5);
+  assert.equal(mine.value.above[0].producer, 'Coudray-Bizot');
+  assert.deepEqual(Object.keys(mine.value.above[0]).sort(), ['bottles', 'colour', 'id', 'price', 'producer', 'vintage', 'wine'],
+    'only the fields the page shows, never the whole row');
+  assert.ok(!JSON.stringify(mine).includes('"created"'));
+
+  // Friends: prices are hidden by default, so no value at all, and no price anywhere.
+  const theirs = friend('stats');
+  assert.equal(theirs.ok, true);
+  assert.equal('value' in theirs.result, false);
+  assert.ok(!JSON.stringify(theirs.result).includes('price'));
+  assert.equal(theirs.result.collection.inCellar, 4);
+
+  // A hidden bottle is in nobody's figures but the owner's.
+  const coudray = byName(ok('list').cellar, 'Coudray-Bizot')[0];
+  ok('update', { id: coudray.id, wine: { hidden: true } });
+  ok('visibility', { hide: [] });
+  const shown = friend('stats').result;
+  assert.equal(shown.collection.inCellar, 3);
+  assert.equal(shown.value.total, 530);
+  assert.ok(!JSON.stringify(shown).includes('Coudray'));
+  assert.equal(ok('stats').result.collection.inCellar, 4);
+});
