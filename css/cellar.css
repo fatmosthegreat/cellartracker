@@ -259,12 +259,6 @@ details[open] summary { margin-bottom: 12px; }
 .sp-facts dt { font-size: .7rem; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .sp-facts dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
 
-/* ---------- 👀 Watchlist card (owner only) ---------- */
-#watch-card .search { width: 100%; }
-#wl-title:focus { outline: none; }  /* focused on opening, so a phone's keyboard doesn't pop up for the search */
-.wl-list { margin: 0; }
-.wl-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-
 /* ✨ Add a bottle opens on the AI panel under the title; the fields fold away below it until
    "Fill in yourself" or the AI fills them in (js/app.js). Editing opens straight on the fields. */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -344,7 +338,7 @@ details[open] summary { margin-bottom: 12px; }
   @page { margin: 16mm 14mm; }
   body { background: #fff; font-size: 11pt; }
   .wrap { max-width: none; padding: 0; }
-  .toolbar, .fab, footer, .toast, .actions, .timeline, .history, .stats, .stats-more, .demo-note, .pill, dialog { display: none !important; }
+  .toolbar, .fab, footer, .toast, .actions, .timeline, .history, .stats, .stats-more, .demo-note, .pill, .by, dialog { display: none !important; }
   .masthead { padding-bottom: 12px; }
   h1 { font-size: 34pt; }
   .group { margin-top: 18px; }
@@ -352,5 +346,7 @@ details[open] summary { margin-bottom: 12px; }
   .vin { font-size: 18pt; }
   .entry.consumed .notes { -webkit-line-clamp: unset; line-clamp: unset; display: block; }
   /* What the Print card left out (body[data-omit], set by js/app.js while printing). */
-  [data-omit~="price"] .price, [data-omit~="price"] [data-needs~="price"], [data-omit~="window"] .when { display: none; }
+  [data-omit~="price"] .price, [data-omit~="price"] [data-needs~="price"], [data-omit~="window"] .when,
+  [data-omit~="place"] .place, [data-omit~="price"] .seen,
+  [data-omit~="notes"] .entry .notes { display: none; }  /* .entry: as strong as the consumed notes rule above */
 }

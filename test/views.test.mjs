@@ -2,7 +2,7 @@
 // Run with: node --test   (needs Node 22+, which loads these ES modules without a build step)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { historyHTML, tastingHTML, listHTML, listedBottles, timelineHTML, toneOf, visibilityHTML, statsHTML, statsPageHTML, watchlistHTML, FALLBACK_LISTS } from "../js/views.js";
+import { historyHTML, tastingHTML, listHTML, listedCount, timelineHTML, toneOf, visibilityHTML, statsHTML, statsPageHTML, FALLBACK_LISTS } from "../js/views.js";
 
 const NOW = new Date(2026, 10, 23);  // 23 Nov 2026
 const drunk = [
@@ -187,12 +187,18 @@ test("print: the search filters, the card picks the sections, and drink now narr
   const state = { q: "", filter: "All", owner: false, cellar, consumed: drunk };
   const print = (sections, more = {}) => ({ ...state, ...more, print: { sections, now: false, ...more.print } });
 
-  assert.equal(listedBottles(print(["In cellar"])), 3, "bottles, not wines");
-  assert.equal(listedBottles(print(["In cellar"], { print: { now: true } })), 2, "only the one to drink now");
-  assert.equal(listedBottles(print(["In cellar", "On order"], { q: "chardonnay" })), 2);
-  assert.equal(listedBottles(print(["Consumed"], { q: "jadot" })), 2);
-  assert.equal(listedBottles(print(["Consumed"], { print: { now: true } })), 4, "drink now leaves Consumed alone");
-  assert.equal(listedBottles(print([])), 0);
+  assert.equal(listedCount(print(["In cellar"])).bottles, 3, "bottles, not wines");
+  assert.equal(listedCount(print(["In cellar"], { print: { now: true } })).bottles, 2, "only the one to drink now");
+  assert.equal(listedCount(print(["In cellar", "On order"], { q: "chardonnay" })).bottles, 2);
+  assert.equal(listedCount(print(["Consumed"], { q: "jadot" })).bottles, 2);
+  assert.equal(listedCount(print(["Consumed"], { print: { now: true } })).bottles, 4, "drink now leaves Consumed alone");
+  assert.equal(listedCount(print([])).bottles, 0);
+
+  // Bottles hidden from friends are left off unless asked for; the page itself still lists them.
+  const secret = { cellar: [{ id: "s", producer: "Secret", wine: "Cuvée", status: "In cellar", hidden: true }], consumed: [] };
+  assert.equal(listedCount(print(["In cellar"], secret)).bottles, 0);
+  assert.equal(listedCount(print(["In cellar"], { ...secret, print: { hidden: true } })).bottles, 1);
+  assert.match(listHTML({ q: "", filter: "All", owner: true, ...secret }), /Secret/);
 
   const html = listHTML(print(["In cellar", "On order"], { q: "roumier" }));
   assert.match(html, /In the cellar/);
@@ -273,21 +279,44 @@ test("stats page: draws the server's figures; no Value part when it isn't sent; 
   assert.match(statsPageHTML(null), /Working it out/);
 });
 
-test("watchlist card: each wine with its lowest price, where, when and who suggested it; searched like the bot; escaped", () => {
-  const rows = [
-    { id: "a", producer: "Roulot", wine: "Meursault", vintage: 2021, colour: "White", region: "Burgundy", price: 210 },
-    { id: "b", producer: "Rousseau", wine: "Gevrey-Chambertin", vintage: 2019, colour: "Red", price: 180.5, where: "Wine Connection",
+test("Watchlist section: after On order, with where the lowest price was seen; buttons only for the owner; escaped", () => {
+  const cellar = [
+    { id: "k", producer: "Duroche", wine: "Vosne", vintage: 2018, status: "In cellar", bottles: 2 },
+    { id: "g", producer: "Gros", wine: "Moulin", vintage: 2022, status: "On order" },
+  ];
+  const watchlist = [
+    { id: "wa", producer: "Roulot", wine: "Meursault", vintage: 2021, colour: "White", price: 210 },
+    { id: "wb", producer: "Rousseau", wine: "Gevrey-Chambertin", vintage: 2019, colour: "Red", price: 180.5, where: "Wine Connection",
       seen: "2026-12-05", suggestedBy: "<b>Sam</b>", notes: "for the 2030s" },
   ];
-  const all = text(watchlistHTML(rows, { currency: "S$" }));
-  assert.match(all, /Lowest S\$180\.50 at Wine Connection, 5 Dec 2026/);
-  assert.match(all, /Lowest S\$210 /);
-  assert.match(watchlistHTML(rows), /Suggested by &lt;b&gt;Sam&lt;\/b&gt;/);
-  assert.match(watchlistHTML(rows), /data-wl="bought" data-id="b"/);
-  assert.match(all, /for the 2030s/);
-  const gevrey = text(watchlistHTML(rows, { query: "gevrey 2019" }));
-  assert.match(gevrey, /Rousseau/);
-  assert.doesNotMatch(gevrey, /Roulot/);
-  assert.match(watchlistHTML(rows, { query: "<x>" }), /Nothing on your Watchlist matches “&lt;x&gt;”/);
-  assert.match(watchlistHTML([]), /Nothing on your Watchlist yet/);
+  const state = { q: "", filter: "All", owner: true, consumed: drunk, cellar, watchlist };
+  const titles = html => [...html.matchAll(/section-title">([^<]+)<span class="count">([^<]+)/g)].map(m => `${m[1]}: ${m[2]}`);
+  const html = listHTML(state);
+  assert.deepEqual(titles(html).map(t => t.split(":")[0]), ["In the cellar", "On order", "Watchlist", "Consumed"]);
+  assert.ok(titles(html).includes("Watchlist: 2 wines"), "wines, not bottles you have");
+  assert.match(text(html), /Rousseau Gevrey-Chambertin 180\.50 .*Lowest seen at Wine Connection, 5 Dec 2026/);
+  assert.match(html, /Suggested by &lt;b&gt;Sam&lt;\/b&gt;/);
+  assert.match(html, /data-act="bought" data-id="wb"/);
+  assert.match(html, /data-act="unwatch" data-id="wb"/);
+  assert.doesNotMatch(html, /data-act="(edit|more|drink)" data-id="wb"/);
+
+  // The search and the chip cover it; "notes …" is still only tasting notes.
+  assert.deepEqual(titles(listHTML({ ...state, q: "gevrey 2019" })).filter(t => /Watch/.test(t)), ["Watchlist: 1 wine"]);
+  assert.deepEqual(titles(listHTML({ ...state, filter: "Watchlist" })), ["Watchlist: 2 wines"]);
+  assert.doesNotMatch(listHTML({ ...state, q: "notes 2030s" }), /Rousseau/);
+
+  // A friend it's shown to, with prices hidden: no buttons, ** for the price, nothing about where.
+  const theirs = listHTML({ ...state, owner: false, watchlist: [{ id: "wb", producer: "Rousseau", wine: "Gevrey-Chambertin", vintage: 2019, colour: "Red" }] });
+  assert.match(text(theirs), /Rousseau Gevrey-Chambertin \*\*/);
+  assert.doesNotMatch(theirs, /data-act="(bought|unwatch)"|[Ss]een/);
+
+  // Not sent, or empty: no section. The owner's chip explains how to add one.
+  assert.doesNotMatch(listHTML({ ...state, watchlist: null }), /Watchlist/);
+  assert.doesNotMatch(listHTML({ ...state, watchlist: [] }), /Watchlist/);
+  assert.match(listHTML({ ...state, watchlist: [], filter: "Watchlist" }), /Add wines with \/watch in Telegram/);
+
+  // Print counts watched wines apart from bottles.
+  const print = sections => ({ ...state, print: { sections, now: false } });
+  assert.deepEqual(listedCount(print(["In cellar", "Watchlist"])), { bottles: 2, watched: 2 });
+  assert.deepEqual(listedCount(print(["In cellar"])), { bottles: 2, watched: 0 });
 });

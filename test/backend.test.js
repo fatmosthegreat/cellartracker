@@ -1135,7 +1135,7 @@ test('/watch reads the wine like /add; the price and shop stay out of Claude; �
   assert.match(c.sent(c.press(still.buttons.Watch, still.messageId)),
     /^👀 Watching <b>2019<\/b> Domaine Duroché · <i>Gevrey-Chambertin 1er Cru Lavaut St-Jacques<\/i> · S\$180 at Wine Connection\.$/);
   assert.equal(c.byName(c.ok('list').cellar, 'Domaine Duroché').length, 0);
-  assert.doesNotMatch(JSON.stringify(c.ok('list')), /Wine Connection/);
+  assert.doesNotMatch(JSON.stringify(c.friend('list')), /Wine Connection/);
   const id = c.tab('Watchlist').rows[1][0];
   assert.equal(c.owner('update', { id, wine: { notes: 'x' } }).ok, false, 'the website can\'t edit a Watchlist row');
 
@@ -1609,7 +1609,7 @@ test('migrate creates the Lists, Settings and Reminders log tabs, and never over
   assert.deepEqual(tab('Lists').rows[0], ['colour', 'colourTone', 'grape', 'region', 'storage']);
   assert.deepEqual(tab('Lists').rows[1].slice(3, 4), ['Burgundy']);
   assert.deepEqual(tab('Lists').rows[1].slice(0, 3), ['Sparkling', 'white', 'Pinot Noir']);
-  assert.deepEqual(tab('Settings').rows.slice(1).map(r => r[0]), ['currency', 'reminderHour', 'closeReminderMonths', 'nudgeDay', 'visibility', 'aiDailyLimit', 'guestAiDaily', 'guestAiMonthly', 'guestAiPoolDaily']);
+  assert.deepEqual(tab('Settings').rows.slice(1).map(r => r[0]), ['currency', 'reminderHour', 'closeReminderMonths', 'nudgeDay', 'visibility', 'watchlist', 'aiDailyLimit', 'guestAiDaily', 'guestAiMonthly', 'guestAiPoolDaily']);
   assert.equal(tab('Reminders log').hidden, true, 'the log tab is hidden');
 
   tab('Lists').rows.push(['Orange', 'white', '', '']);
@@ -1672,7 +1672,7 @@ test('friends never get hidden fields: price by default, created and updated alw
 test('⚙️ Settings: only the owner can change what friends see, and only to known options', () => {
   const { ok, owner, friend, tab } = freshCellar();
   const options = ok('list').settings.visibility.options.map(o => o.name);
-  assert.deepEqual(options, ['price', 'storage', 'order', 'cellarNotes', 'tastingNotes']);
+  assert.deepEqual(options, ['price', 'storage', 'order', 'cellarNotes', 'tastingNotes', 'watchlist']);
 
   // Hide where it is, order details and both kinds of notes; show the price.
   const gros = ok('list').cellar.find(w => w.producer === 'A F Gros');
@@ -1680,8 +1680,8 @@ test('⚙️ Settings: only the owner can change what friends see, and only to k
   const drunk = ok('list').consumed[0];
   ok('update', { id: drunk.id, wine: { notes: 'Corked' } });
   const res = ok('visibility', { hide: ['tastingNotes', 'storage', 'order', 'cellarNotes'] });
-  assert.deepEqual(res.result.hidden, ['storage', 'order', 'cellarNotes', 'tastingNotes'], 'kept in a fixed order');
-  assert.deepEqual(res.settings.visibility.hidden, ['storage', 'order', 'cellarNotes', 'tastingNotes']);
+  assert.deepEqual(res.result.hidden, ['storage', 'order', 'cellarNotes', 'tastingNotes', 'watchlist'], 'kept in a fixed order');
+  assert.deepEqual(res.settings.visibility.hidden, ['storage', 'order', 'cellarNotes', 'tastingNotes', 'watchlist']);
   const row = tab('Settings').rows.find(r => r[0] === 'visibility');
   assert.equal(row[1], 'storage, order, cellarNotes, tastingNotes', 'saved in the Settings tab');
 
@@ -1730,7 +1730,7 @@ test('Settings drive the currency and reminder timing; bad values fall back and 
   assert.deepEqual(Object.keys(mine), ['currency', 'hidden', 'arrival', 'visibility']);
   assert.equal(mine.currency, '€');
   assert.deepEqual(backend.handle_({ action: 'list' }).settings, { currency: '€', hidden: ['price'], arrival: { Collect: { due: 'Collect by', done: 'Collected' }, Delivery: { due: 'Delivery by', done: 'Delivered' }, '': { due: 'Due', done: 'Arrived' } } });
-  assert.match(backend.status().join('\n'), /Settings tab: currency €, reminderHour 9, closeReminderMonths 3, nudgeDay Tuesday, visibility price, aiDailyLimit 100, guestAiDaily 10, guestAiMonthly 20, guestAiPoolDaily 30/);
+  assert.match(backend.status().join('\n'), /Settings tab: currency €, reminderHour 9, closeReminderMonths 3, nudgeDay Tuesday, visibility price, watchlist hidden, aiDailyLimit 100, guestAiDaily 10, guestAiMonthly 20, guestAiPoolDaily 30/);
   const s = { currency: '€', reminderHour: 9, closeReminderMonths: 3, nudgeDay: 'Tuesday', aiDailyLimit: 100 };
   assert.match(sent(say('/value')), /<b>Total: €843<\/b>/);
 
@@ -1777,7 +1777,7 @@ test('a request reads each tab once, and again only after writing to it', () => 
   const reads = () => { const r = { ...gas._reads }; for (const k of Object.keys(gas._reads)) delete gas._reads[k]; return r; };
   reads();
   ok('list');
-  assert.deepEqual(reads(), { Cellar: 1, Consumed: 1, Lists: 1, Settings: 1 });
+  assert.deepEqual(reads(), { Cellar: 1, Consumed: 1, Watchlist: 1, Lists: 1, Settings: 1 });
   const drunkId = ok('list').consumed[0].id;
   reads();
   ok('update', { id: drunkId, wine: { rating: 9 } });
@@ -2057,51 +2057,119 @@ test('stats route: the bot\'s figures as data, from only what the viewer may see
   assert.equal(ok('stats').result.collection.inCellar, 4);
 });
 
-test('Watchlist on the website: owner-only routes; Bought it adds the bottle then takes it off; never in the snapshot', () => {
-  const { ok, friend, backend, byName } = freshCellar();
-  const watch = w => backend.withLock_(() => backend.watchWine_(w));
-  watch({ producer: 'Rousseau', wine: 'Gevrey-Chambertin', vintage: 2019, colour: 'Red', price: 180, where: 'Wine Connection', suggestedBy: '<b>Sam</b>' });
+// Two wines on the Watchlist, with everything a friend might not be meant to see.
+function watching(c) {
+  const watch = w => c.backend.withLock_(() => c.backend.watchWine_(w));
+  watch({ producer: 'Rousseau', wine: 'Gevrey-Chambertin', vintage: 2019, colour: 'Red', price: 180, where: 'Wine Connection', notes: 'ask Kim', suggestedBy: 'Sam' });
   watch({ producer: 'Roulot', wine: 'Meursault', vintage: 2021, colour: 'White', price: 210 });
+  return c;
+}
 
-  // Friends get nothing, and the Watchlist is never in anyone's snapshot.
-  for (const action of ['watchlist', 'bought', 'unwatch']) {
+test('Watchlist on the website: the owner gets it with every response; Bought it adds the bottle then takes it off', () => {
+  const { ok, friend, owner, byName } = watching(freshCellar());
+  for (const action of ['bought', 'unwatch']) {
     const res = friend(action, { id: 'x', wine: { producer: 'A', wine: 'B' } });
     assert.equal(res.ok, false, action);
     assert.equal(res.auth, false, action);
   }
-  assert.ok(!JSON.stringify(friend('list')).includes('Rousseau'));
-  assert.ok(!JSON.stringify(ok('list')).includes('Rousseau'));
 
-  const list = ok('watchlist').result;
+  const list = ok('list').watchlist;
   assert.deepEqual(list.map(w => w.producer), ['Roulot', 'Rousseau'], 'in the cellar\'s order: White before Red');
-  const rousseau = list.find(w => w.producer === 'Rousseau');
+  const rousseau = list[1];
   assert.equal(rousseau.where, 'Wine Connection');
+  assert.equal(rousseau.suggestedBy, 'Sam');
 
   // A Watchlist id isn't a bottle: the bottle routes can't edit or remove it.
-  assert.match(backend.handle_({ action: 'remove', key: 'test-passkey', id: rousseau.id }).error, /no longer exists/);
-  assert.equal(ok('watchlist').result.length, 2);
+  assert.match(owner('remove', { id: rousseau.id }).error, /no longer exists/);
+  assert.equal(ok('list').watchlist.length, 2);
 
   // Bought it, on order: in the cellar's On order list, off the Watchlist.
   const res = ok('bought', { id: rousseau.id, wine: { producer: 'Rousseau', wine: 'Gevrey-Chambertin', vintage: 2019, colour: 'Red',
     price: 175, status: 'On order', arrival: 'Delivery', bottles: 2 } });
   assert.equal(res.result.added.merged, false);
-  assert.deepEqual(res.result.watchlist.map(w => w.producer), ['Roulot']);
+  assert.deepEqual(res.watchlist.map(w => w.producer), ['Roulot']);
   const got = byName(res.cellar, 'Rousseau')[0];
   assert.equal(got.status, 'On order');
   assert.equal(got.bottles, 2);
   assert.equal(got.price, 175);
 
   // A bad bottle is refused and the wine stays on the Watchlist.
-  const roulot = res.result.watchlist[0];
-  const bad = backend.handle_({ action: 'bought', key: 'test-passkey', id: roulot.id, wine: { producer: '', wine: 'Meursault' } });
-  assert.equal(bad.ok, false);
-  assert.equal(ok('watchlist').result.length, 1);
-  assert.match(backend.handle_({ action: 'bought', key: 'test-passkey', id: 'gone', wine: { producer: 'A', wine: 'B' } }).error, /no longer on your Watchlist/);
+  const roulot = res.watchlist[0];
+  assert.equal(owner('bought', { id: roulot.id, wine: { producer: '', wine: 'Meursault' } }).ok, false);
+  assert.equal(ok('list').watchlist.length, 1);
+  assert.match(owner('bought', { id: 'gone', wine: { producer: 'A', wine: 'B' } }).error, /no longer on your Watchlist/);
 
   // Remove takes it off and adds nothing.
   const left = ok('unwatch', { id: roulot.id });
-  assert.deepEqual(left.result.watchlist, []);
+  assert.deepEqual(left.watchlist, []);
   assert.equal(byName(left.cellar, 'Roulot').length, 0);
+});
+
+test('friends only get the Watchlist once it\'s shown, and then without hidden prices, shops, notes or who suggested it', () => {
+  const { ok, owner, friend, tab } = watching(freshCellar());
+  const seen = () => friend('list').watchlist;
+  const setting = () => tab('Settings').rows.find(r => r[0] === 'watchlist')[1];
+  const everywhere = () => JSON.stringify([friend('list'), friend('stats'), friend('list').settings]);
+
+  assert.equal(setting(), 'hidden', 'the default');
+  assert.ok(!('watchlist' in friend('list')));
+  assert.doesNotMatch(everywhere(), /Rousseau|Roulot/);
+
+  // A sheet from before this setting, an unknown value, or a page from before it: still hidden.
+  tab('Settings').rows.find(r => r[0] === 'watchlist')[1] = 'maybe';
+  assert.equal(seen(), undefined);
+  const at = tab('Settings').rows.findIndex(r => r[0] === 'watchlist');
+  tab('Settings').rows.splice(at, 1);
+  assert.equal(seen(), undefined);
+  ok('visibility', { hide: [] });
+  assert.equal(seen(), undefined, 'an old page that doesn\'t mention it can\'t show it');
+  assert.deepEqual(ok('list').settings.visibility.hidden, ['watchlist']);
+  assert.equal(friend('visibility', { hide: [], show: ['watchlist'] }).ok, false);
+  assert.match(String(owner('visibility', { hide: [], show: ['colour'] }).error), /visibility options aren't known/);
+  assert.equal(seen(), undefined);
+
+  // Shown, with everything else shown: all but who suggested it and our own dates.
+  const res = ok('visibility', { hide: [], show: ['price', 'watchlist'] });
+  assert.equal(setting(), 'shown');
+  assert.deepEqual(res.settings.visibility.hidden, []);
+  const r = seen().find(w => w.producer === 'Rousseau');
+  assert.equal(r.price, 180);
+  assert.equal(r.where, 'Wine Connection');
+  assert.equal(r.notes, 'ask Kim');
+  for (const f of ['suggestedBy', 'created', 'updated']) assert.ok(!(f in r), f);
+
+  // Prices take the shop and date with them; cellar notes take the notes.
+  ok('visibility', { hide: ['price', 'cellarNotes'], show: ['watchlist'] });
+  const bare = seen().find(w => w.producer === 'Rousseau');
+  for (const f of ['price', 'where', 'seen', 'notes', 'suggestedBy']) assert.ok(!(f in bare), f);
+  assert.equal(ok('list').watchlist.find(w => w.producer === 'Rousseau').suggestedBy, 'Sam', 'you still get everything');
+
+  ok('visibility', { hide: ['price', 'watchlist'], show: [] });
+  assert.equal(setting(), 'hidden');
+  assert.equal(seen(), undefined);
+});
+
+test('/watchlist for guests: refused and off their menu until it\'s shown, then with only what friends see', () => {
+  const c = watching(guestBot());
+  c.gas._replies.setMyCommands = () => ({ ok: true, result: true });
+  const menu = () => c.gas._fetches.filter(f => f.method === 'setMyCommands' && !f.payload.scope).at(-1).payload.commands.map(m => m.command);
+  assert.match(c.sent(c.say('/watchlist', '555')), /Only the owner can use \/watchlist/);
+  assert.doesNotMatch(c.sent(c.say('/help', '555')), /\/watchlist/);
+
+  c.gas._fetches.length = 0;
+  c.ok('visibility', { hide: ['price'], show: ['watchlist'] });
+  assert.ok(menu().includes('watchlist'), 'added to the guests\' menu');
+  assert.ok(!menu().includes('watch'));
+  const theirs = c.sent(c.say('/watchlist', '555'));
+  assert.match(theirs, /Rousseau[\s\S]*ask Kim/);
+  assert.doesNotMatch(theirs, /180|210|Wine Connection|Sam|S\$/);
+  assert.equal(c.sent(c.say('/watchlist nothing', '555')), 'Nothing on the watchlist matches “nothing”.');
+  assert.match(c.sent(c.say('/watchlist')), /S\$180 at Wine Connection.*suggested by Sam/, 'yours is unchanged');
+
+  // Saved even if Telegram doesn't answer.
+  c.gas._replies.setMyCommands = () => ({ ok: false, description: 'down' });
+  assert.equal(c.ok('visibility', { hide: ['price', 'watchlist'], show: [] }).settings.visibility.hidden.at(-1), 'watchlist');
+  assert.match(c.sent(c.say('/watchlist', '555')), /Only the owner can use \/watchlist/);
 });
 
 test('names typed by a user only match real commands, stats, actions and buttons, never built-ins like "constructor"', () => {

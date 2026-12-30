@@ -3,7 +3,7 @@
 import { config } from "./config.js";
 import { call, isDemo } from "./api.js";
 import { todayISO, bottleCount, esc } from "./format.js";
-import { titleHTML, statsHTML, timelineHTML, listHTML, listedBottles, tastingHTML, visibilityHTML, statsPageHTML, watchlistHTML, SECTIONS, FALLBACK_LISTS } from "./views.js";
+import { titleHTML, statsHTML, timelineHTML, listHTML, listedCount, tastingHTML, visibilityHTML, statsPageHTML, SECTIONS, FALLBACK_LISTS } from "./views.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
 
@@ -30,13 +30,13 @@ const state = {
   graph: null,            // the graph chip picked (All, Opening…); null = All
   graphAll: false,        // "Show all" opened under All
   figures: null,          // the stats page's figures, until anything else comes back (never saved)
-  watchlist: null,        // the owner's Watchlist, from the watchlist route (never saved; cleared on log out)
+  watchlist: null,        // the Watchlist, or null when Code.gs doesn't send it (hidden from this viewer)
 };
 // Show the last copy straight away; Apps Script takes a second or two to answer.
 const snapshot = isDemo ? null : saved.get(SNAPSHOT);
 if (snapshot) {
   Object.assign(state, {
-    cellar: snapshot.cellar || [], consumed: snapshot.consumed || [], owner: !!state.token,
+    cellar: snapshot.cellar || [], consumed: snapshot.consumed || [], watchlist: snapshot.watchlist || null, owner: !!state.token,
     lists: snapshot.lists || FALLBACK_LISTS, settings: snapshot.settings || {},
   });
 }
@@ -46,10 +46,10 @@ if (snapshot) {
 function apply(res) {
   state.figures = null;  // anything may have changed; the stats page asks again
   Object.assign(state, {
-    cellar: res.cellar || [], consumed: res.consumed || [], owner: !!res.owner, loaded: true,
+    cellar: res.cellar || [], consumed: res.consumed || [], watchlist: res.watchlist || null, owner: !!res.owner, loaded: true,
     lists: res.lists || state.lists, settings: res.settings || state.settings,
   });
-  if (!isDemo) saved.set(SNAPSHOT, { cellar: state.cellar, consumed: state.consumed, lists: state.lists, settings: state.settings });
+  if (!isDemo) saved.set(SNAPSHOT, { cellar: state.cellar, consumed: state.consumed, watchlist: state.watchlist, lists: state.lists, settings: state.settings });
   render();
   return res;
 }
@@ -77,7 +77,7 @@ function logOut() {
   state.token = null;
   state.owner = false;
   state.figures = null;  // the owner's figures (value, hidden bottles) mustn't outlive the login
-  state.watchlist = null;
+  state.watchlist = null;  // comes back with the next response if friends may see it
   saved.del(TOKEN);
   saved.del(SNAPSHOT);
   state.cellar = state.cellar.filter(w => !w.hidden);
@@ -89,12 +89,18 @@ const findWine = id => {
   const c = state.cellar.find(w => w.id === id);
   if (c) return { wine: c, source: "cellar" };
   const d = state.consumed.find(w => w.id === id);
-  return d ? { wine: d, source: "consumed" } : null;
+  if (d) return { wine: d, source: "consumed" };
+  const l = (state.watchlist || []).find(w => w.id === id);
+  return l ? { wine: l, source: "watchlist" } : null;
 };
 
 /* ---------- Render ---------- */
 
 function render() {
+  // The Watchlist's chip, when there's a Watchlist to show: not for friends if it's hidden or empty.
+  const watching = !!state.watchlist && (state.owner || state.watchlist.length > 0);
+  $('.chip[data-filter="Watchlist"]').hidden = !watching;
+  if (!watching && state.filter === "Watchlist") state.filter = "All";
   $("#stats").innerHTML = statsHTML(state);
   $("#timeline").innerHTML = timelineHTML(state.cellar, new Date(), state.lists, state.graph, state.graphAll);
   $("#list").innerHTML = !state.loaded && !state.cellar.length
@@ -103,7 +109,6 @@ function render() {
   document.body.classList.toggle("is-owner", state.owner);
   document.body.dataset.hidden = (state.settings.hidden || []).join(" ");
   $("#settings-link").hidden = !state.owner;
-  $("#watch-link").hidden = !state.owner;
   $("#owner-link").textContent = state.owner ? "Log out" : "Owner login";
   $("#owner-state").textContent = state.owner ? "Logged in. Bottles tagged Hidden are only visible to you." : "";
   document.querySelectorAll(".chip[data-filter]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.filter === state.filter)));
@@ -383,11 +388,7 @@ $("#ed-form").addEventListener("submit", e => {
   } else if (buying) {
     // Added and taken off the Watchlist in one locked step (Code.gs boughtWine_).
     const id = buying.id;
-    submitFrom($("#editor"), $("#ed-save"), async () => {
-      const res = await run("bought", { id, wine });
-      state.watchlist = res.result.watchlist;
-      return res;
-    }, res => (res.result.added.merged ? `You already had this one. Now ${res.result.added.bottles} bottles.`
+    submitFrom($("#editor"), $("#ed-save"), () => run("bought", { id, wine }), res => (res.result.added.merged ? `You already had this one. Now ${res.result.added.bottles} bottles.`
       : wine.status === "On order" ? "Added as on order." : "Added to the cellar.") + " Taken off your Watchlist.");
   } else {
     submitFrom($("#editor"), $("#ed-save"), () => run("create", { wine }), res =>
@@ -456,29 +457,37 @@ $("#ts-edit").addEventListener("click", () => {
 /* ---------- Print ---------- */
 
 // The Print card: the current search is the filter; the card picks the sections (In the cellar to
-// start), "drink now", and whether prices and windows show. css/cellar.css has the print styles.
-const priceShown = hidden => !(hidden || []).includes("price");
+// start), "drink now", and what each line shows. css/cellar.css has the print styles.
+const shows = (hidden, ...names) => !(hidden || []).some(n => names.includes(n));
 
 function printChoice() {
   const f = readFields($("#pr-form"));
-  return { sections: SECTIONS.map(s => s.status).filter(status => f[status]), now: f.now, price: f.price, window: f.window };
+  return { sections: SECTIONS.map(s => s.status).filter(status => f[status]), now: f.now, price: f.price, window: f.window, notes: f.notes, place: f.place, hidden: f.hidden };
 }
 
 function showPrintCount() {
   const choice = printChoice();
   $("#pr-form").elements.now.disabled = !choice.sections.includes("In cellar");
-  const n = listedBottles({ ...state, filter: "All", print: choice });
-  $("#pr-count").textContent = `${n} bottle${n === 1 ? "" : "s"}`;
-  $("#pr-go").disabled = !n;
+  const n = listedCount({ ...state, filter: "All", print: choice });
+  $("#pr-count").textContent = `${n.bottles} bottle${n.bottles === 1 ? "" : "s"}${n.watched ? ` · ${n.watched} watched` : ""}`;
+  $("#pr-go").disabled = !n.bottles && !n.watched;
 }
 
 $("#print-link").addEventListener("click", () => {
   const q = state.q.trim();
   $("#pr-what").textContent = q ? `Matching “${q}”` : "Everything (search first to print only some wines).";
-  // A price the server hid can't be printed; the owner's starts from their ⚙️ Settings choice.
-  $("#pr-price").hidden = !priceShown(state.settings.hidden);
+  // What the server hid can't be printed, so it isn't offered (`off`). The owner's ticks start from
+  // what friends see (⚙️ Settings), since a printout is usually for someone else.
+  const off = state.settings.hidden || [];
+  $("#pr-price").hidden = off.includes("price");
+  $("#pr-notes").hidden = off.includes("cellarNotes") && off.includes("tastingNotes");
+  $("#pr-place").hidden = off.includes("storage") && off.includes("order");
+  $("#pr-hidden").hidden = ![...state.cellar, ...state.consumed].some(w => w.hidden);
+  $("#pr-watch").hidden = !(state.watchlist || []).length;
   const mine = state.settings.visibility;
-  const start = { "In cellar": true, window: true, price: priceShown(mine ? mine.hidden : state.settings.hidden) };
+  const friends = mine ? mine.hidden : off;
+  const start = { "In cellar": true, window: true, price: shows(friends, "price"),
+    notes: mine ? shows(friends, "cellarNotes", "tastingNotes") : true, place: mine ? shows(friends, "storage", "order") : true };
   for (const el of $("#pr-form").elements) if (el.type === "checkbox") el.checked = !!start[el.name];
   showPrintCount();
   $("#printer").showModal();
@@ -493,7 +502,7 @@ $("#pr-form").addEventListener("submit", e => {
   $("#printer").close();
   const filter = state.filter;
   Object.assign(state, { filter: "All", print: choice });
-  document.body.dataset.omit = ["price", "window"].filter(k => !choice[k]).join(" ");
+  document.body.dataset.omit = ["price", "window", "notes", "place"].filter(k => !choice[k]).join(" ");
   render();
   window.addEventListener("afterprint", () => {
     Object.assign(state, { filter, print: null });
@@ -527,65 +536,6 @@ $("#stats-link").addEventListener("click", async () => {
   }
 });
 
-/* ---------- 👀 Watchlist (owner only) ---------- */
-
-function drawWatchlist() {
-  $("#wl-body").innerHTML = watchlistHTML(state.watchlist,
-    { currency: state.settings.currency || "", query: $("#wl-search").value, lists: state.lists });
-}
-
-async function loadWatchlist() {
-  const card = $("#watch-card");
-  try {
-    state.watchlist = (await run("watchlist")).result;
-    drawWatchlist();
-  } catch (err) {
-    $(".form-error", card).textContent = /^Unknown action/.test(err.message)
-      ? "The Apps Script is older than this page. Redeploy it (New version) and try again." : err.message;
-    if (!state.watchlist) $("#wl-body").innerHTML = "";
-  }
-}
-
-$("#watch-link").addEventListener("click", () => {
-  const card = $("#watch-card");
-  $(".form-error", card).textContent = "";
-  $("#wl-search").value = "";
-  drawWatchlist();
-  card.showModal();
-  loadWatchlist();  // the last copy shows at once; the fresh one (the bot may have changed it) replaces it
-});
-
-$("#wl-search").addEventListener("input", drawWatchlist);
-
-$("#wl-body").addEventListener("click", async e => {
-  const button = e.target.closest("[data-wl]");
-  if (!button) return;
-  const row = (state.watchlist || []).find(w => w.id === button.dataset.id);
-  if (!row) return;
-  if (button.dataset.wl === "bought") {
-    $("#watch-card").close();
-    openEditor(null, row);
-    return;
-  }
-  // Remove can't be undone, so it asks for a second tap, like Delete.
-  if (!button.hasAttribute("data-armed")) {
-    button.setAttribute("data-armed", "");
-    button.textContent = "Tap again to remove";
-    return;
-  }
-  button.disabled = true;
-  const error = $(".form-error", $("#watch-card"));
-  error.textContent = "";
-  try {
-    state.watchlist = (await run("unwatch", { id: row.id })).result.watchlist;
-    drawWatchlist();
-    toast(`${row.producer} ${row.wine} is off your Watchlist`);
-  } catch (err) {
-    error.textContent = err.message;
-    button.disabled = false;
-  }
-});
-
 /* ---------- ⚙️ Settings (owner only) ---------- */
 
 $("#settings-link").addEventListener("click", () => {
@@ -601,8 +551,10 @@ $("#settings-link").addEventListener("click", () => {
 $("#st-form").addEventListener("submit", e => {
   e.preventDefault();
   const shown = readFields(e.currentTarget);
+  // Both lists: Code.gs only shows the Watchlist when it's named in `show`.
   const hide = Object.keys(shown).filter(name => !shown[name]);
-  submitFrom($("#settings"), $("#st-save"), () => run("visibility", { hide }), "Saved. Friends see the change when they next load the page.");
+  const show = Object.keys(shown).filter(name => shown[name]);
+  submitFrom($("#settings"), $("#st-save"), () => run("visibility", { hide, show }), "Saved. Friends see the change when they next load the page.");
 });
 
 /* ---------- Login ---------- */
@@ -674,6 +626,14 @@ $("#list").addEventListener("click", async e => {
   if (act === "view") return openTasting(wine);
   if (act === "edit") return openEditor(found);
   if (act === "drink") return openDrinker(wine);
+  if (act === "bought") return openEditor(null, wine);
+  // Taking a wine off the Watchlist can't be undone, so it asks for a second tap, like Delete.
+  if (act === "unwatch" && !button.hasAttribute("data-armed")) {
+    button.setAttribute("data-armed", "");
+    button.classList.add("danger");
+    button.textContent = "Tap again to remove";
+    return;
+  }
 
   button.disabled = true;
   try {
@@ -681,6 +641,10 @@ $("#list").addEventListener("click", async e => {
       const res = await run("adjust", { id: wine.id, delta: 1 });
       toast(`${res.result.bottles} bottles of ${wine.producer} ${wine.wine}`, false,
         () => run("adjust", { id: wine.id, delta: -1 }));
+    }
+    if (act === "unwatch") {
+      await run("unwatch", { id: wine.id });
+      toast(`${wine.producer} ${wine.wine} is off your Watchlist`);
     }
     if (act === "arrived") {
       const before = { status: wine.status, storage: wine.storage || null };

@@ -28,16 +28,15 @@ const API_VERSION = 1;
 
 // Change this whenever you change this file. status() compares it with the deployed web app's,
 // so you can tell when the web app is still running an older version.
-const BUILD = '2026-12-30.6';
+const BUILD = '2026-12-30.7';
 
 const SCHEMA = {
   Cellar: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'window', 'bottles', 'status',
     'storage', 'price', 'purchased', 'notes', 'hidden', 'created', 'updated', 'collectBy', 'arrival', 'region', 'collectTime', 'pinned'],
   Consumed: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'price', 'purchased',
     'consumedOn', 'rating', 'notes', 'hidden', 'created', 'updated', 'region'],
-  // Wines you're keeping an eye on (/watch). Owner-only: never in the page's snapshot or sent to guests;
-  // only the owner's watchlist, bought and unwatch routes return it. price is the lowest seen,
-  // where is where, seen is when.
+  // Wines you're keeping an eye on (/watch). Friends only get it if you show it in ⚙️ Settings
+  // (watchlistRecs_). price is the lowest seen, where is where, seen is when.
   Watchlist: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'region', 'price', 'where', 'seen',
     'notes', 'created', 'updated', 'suggestedBy'],
 };
@@ -134,14 +133,19 @@ const DEFAULT_LISTS = {
 // lists the hidden ones; ⚙️ Settings on the page changes it. Each option names the columns it
 // strips, per tab. Everything not listed here is always shown.
 const HIDEABLE = {
-  price: { label: 'Price', fields: { Cellar: ['price'], Consumed: ['price'] } },
+  // On the Watchlist, hiding prices hides where and when they were seen too.
+  price: { label: 'Price', fields: { Cellar: ['price'], Consumed: ['price'], Watchlist: ['price', 'where', 'seen'] } },
   storage: { label: 'Where it is', fields: { Cellar: ['storage'] } },
   order: { label: 'Order details (collect or delivery, due date and time)', fields: { Cellar: ['arrival', 'collectBy', 'collectTime'] } },
-  cellarNotes: { label: 'Cellar notes', fields: { Cellar: ['notes'] } },
+  cellarNotes: { label: 'Cellar notes', fields: { Cellar: ['notes'], Watchlist: ['notes'] } },
   tastingNotes: { label: 'Tasting notes', fields: { Consumed: ['notes'] } },
 };
-// Never sent to friends: the page doesn't use them.
-const OWNER_ONLY_FIELDS = ['created', 'updated'];
+// Never sent to friends: the page doesn't use created and updated, and suggestedBy is a guest's name.
+const OWNER_ONLY_FIELDS = ['created', 'updated', 'suggestedBy'];
+
+// The Watchlist has its own row rather than a name in `visibility`: that row lists what's hidden, so
+// a sheet from before this option would have shown the Watchlist. It's hidden unless the row says "shown".
+const WATCHLIST_OPTION = { name: 'watchlist', label: 'Watchlist (prices, shops and notes follow the options above)' };
 
 const SETTINGS = {
   currency: { value: 'S$', about: 'Shown before prices on the page and in Telegram',
@@ -157,6 +161,8 @@ const SETTINGS = {
     } },
   visibility: { value: ['price'], about: 'What friends don\'t see: any of ' + Object.keys(HIDEABLE).join(', ') +
     ', or none. Change it from ⚙️ Settings on the page', check: hiddenList_ },
+  watchlist: { value: 'hidden', about: 'Whether friends see your Watchlist: hidden or shown. Change it from ⚙️ Settings on the page',
+    check: function (v) { const s = String(v).toLowerCase(); return s === 'shown' || s === 'hidden' ? s : null; } },
   aiDailyLimit: { value: 100, about: 'Your AI look-ups (bot and website together) in one day, so a leaked passkey or a stuck loop can\'t run up the bill. Guests have their own limits, below',
     check: wholeUpTo_(1000) },
   guestAiDaily: { value: 10, about: 'AI look-ups one guest can use in a day (their /suggest and label photos)', check: wholeUpTo_(1000) },
@@ -192,9 +198,8 @@ const ROUTES = {
   drink: { auth: true, write: true, run: function (req) { return drinkWine_(req.id, req.drink); } },
   arrived: { auth: true, write: true, run: function (req) { return arriveWine_(req.id); } },
   identify: { auth: true, run: function (req) { return identifyFromPage_(req.identify); } },
-  visibility: { auth: true, write: true, run: function (req) { return setVisibility_(req.hide); } },
-  // The website's Watchlist card (owner only). Bought it adds the bottle, then takes it off the list.
-  watchlist: { auth: true, run: function () { return watchlistRecs_(); } },
+  visibility: { auth: true, write: true, run: function (req) { return setVisibility_(req.hide, req.show); } },
+  // The Watchlist section's buttons. Bought it adds the bottle, then takes it off the list.
   bought: { auth: true, write: true, run: function (req) { return boughtWine_(req.id, req.wine); } },
   unwatch: { auth: true, write: true, run: function (req) { return unwatchWine_(req.id); } },
   // The website's stats page. Anyone can ask; each viewer gets figures from only what they can see.
@@ -335,10 +340,12 @@ function handle_(req) {
     const result = route.write ? withLock_(function () { return route.run(req, owner); }) : route.run(req, owner);
     const snap = snapshot_(owner);
     const look = lookups_();
-    return {
+    const res = {
       ok: true, apiVersion: API_VERSION, build: BUILD, owner: owner, result: result,
       cellar: snap.cellar, consumed: snap.consumed, lists: look.lists, settings: pageSettings_(owner),
     };
+    if (snap.watchlist) res.watchlist = snap.watchlist;  // no key at all when it's hidden from this viewer
+    return res;
   } catch (err) {
     // Messages thrown here on purpose ("Price must be a number…") are plain Errors, written for
     // you. Anything else (a bug, an Apps Script service failure) is logged, not shown.
@@ -473,7 +480,8 @@ function visibleRecs_(tab, owner) {
 }
 
 function snapshot_(owner) {
-  return { cellar: visibleRecs_('Cellar', owner), consumed: visibleRecs_('Consumed', owner) };
+  return { cellar: visibleRecs_('Cellar', owner), consumed: visibleRecs_('Consumed', owner),
+    watchlist: seesWatchlist_(owner) ? watchlistRecs_(owner) : null };
 }
 
 /* ---------- What friends can see ---------- */
@@ -505,13 +513,34 @@ function hiddenList_(text) {
   return names.every(isHideable_) ? names : null;
 }
 
-// The `visibility` route: `hide` is the list of names to hide from friends. Checked against
-// HIDEABLE whatever the page sent, and saved in the Settings tab.
-function setVisibility_(hide) {
-  if (!Array.isArray(hide) || !hide.every(isHideable_)) throw new Error('Those visibility options aren\'t known. Reload the page.');
+// Whether this viewer gets the Watchlist: you always, friends and guests only once you show it.
+function seesWatchlist_(owner) { return owner || lookups_().settings.watchlist === 'shown'; }
+
+// The `visibility` route: `hide` and `show` are the names to hide from friends and to show them.
+// Checked against HIDEABLE whatever the page sent, and saved in the Settings tab. The Watchlist is
+// only shown when `show` names it, so a page from before that option can't show it by leaving it out.
+function setVisibility_(hide, show) {
+  const known = function (n) { return n === WATCHLIST_OPTION.name || isHideable_(n); };
+  if (!Array.isArray(hide) || !hide.every(known) || (show && (!Array.isArray(show) || !show.every(known)))) {
+    throw new Error('Those visibility options aren\'t known. Reload the page.');
+  }
   const names = Object.keys(HIDEABLE).filter(function (n) { return hide.indexOf(n) >= 0; });
   writeSetting_('visibility', names.length ? names.join(', ') : 'none');
-  return { hidden: names };
+  const was = lookups_().settings.watchlist;
+  const now = show && show.indexOf(WATCHLIST_OPTION.name) >= 0 && hide.indexOf(WATCHLIST_OPTION.name) < 0 ? 'shown' : 'hidden';
+  if (now !== was) {
+    writeSetting_('watchlist', now);
+    // Guests' / menu gains or loses /watchlist. The setting is saved whether or not Telegram answers.
+    if (PropertiesService.getScriptProperties().getProperty(PROP.tgToken)) {
+      try { setBotCommands_(); } catch (err) { Logger.log('Bot menu not updated: ' + botError_(err)); }
+    }
+  }
+  return { hidden: hiddenOptions_() };
+}
+
+// Every option name now hidden from friends, for the ⚙️ Settings card.
+function hiddenOptions_() {
+  return lookups_().settings.visibility.concat(seesWatchlist_(false) ? [] : [WATCHLIST_OPTION.name]);
 }
 
 // What the page gets from the Settings tab. `hidden` is what's hidden from this viewer, so the page
@@ -521,8 +550,8 @@ function pageSettings_(owner) {
   const s = lookups_().settings;
   const out = { currency: s.currency, hidden: hiddenFrom_(owner), arrival: arrivalWords_() };
   if (owner) {
-    out.visibility = { hidden: s.visibility,
-      options: Object.keys(HIDEABLE).map(function (n) { return { name: n, label: HIDEABLE[n].label }; }) };
+    out.visibility = { hidden: hiddenOptions_(),
+      options: Object.keys(HIDEABLE).map(function (n) { return { name: n, label: HIDEABLE[n].label }; }).concat([WATCHLIST_OPTION]) };
   }
   return out;
 }
@@ -1151,11 +1180,14 @@ function relayTelegram_(req) {
   }
 }
 
+// Whether a guest may use a command: never an `owner` one, and one with `guestIf` only while it says so.
+function guestMay_(cmd) { return !cmd.owner && (!cmd.guestIf || cmd.guestIf()); }
+
 // The commands listed for a guest (look-ups only) or for you (everything).
 function menuCommands_(guest) {
   return Object.keys(TG_COMMANDS).filter(function (c) {
     const cmd = TG_COMMANDS[c];
-    return cmd.menu && !(guest && cmd.owner) && !(!guest && cmd.guestOnly);
+    return cmd.menu && (guest ? guestMay_(cmd) : !cmd.guestOnly);
   });
 }
 
@@ -1368,8 +1400,9 @@ const TG_COMMANDS = {
     if (!q) return { text: 'Type the wine after /suggest, e.g. /suggest 2019 rousseau gevrey, or send a photo of its label.' };
     suggestWine_({ typed: q.slice(0, SUGGEST.maxText) }, chatId);
   } },
-  watchlist: { menu: true, owner: true, help: 'Wines you\'re watching, with the lowest price seen, e.g. /watchlist burgundy', run: function (q) {
-    return { text: watchlistText_(q) };
+  // Guests only get it once you show the Watchlist in ⚙️ Settings.
+  watchlist: { menu: true, guestIf: function () { return seesWatchlist_(false); }, help: 'The wines being watched, e.g. /watchlist burgundy', run: function (q, recs, guest) {
+    return { text: watchlistText_(q, guest) };
   } },
   add1: { menu: true, owner: true, help: 'Add another bottle of a wine', run: function (q, recs) {
     return pickBottle_('add1', q, recs, 'Which wine did you buy another bottle of?');
@@ -1551,7 +1584,7 @@ function answerText_(msg, who) {
   const cmd = has_(TG_COMMANDS, name) ? TG_COMMANDS[name] : null;
   try {
     if (!cmd) throw new Error('I don\'t know /' + name + '. Try /help.');
-    if (who.guest && cmd.owner) throw new Error('Only the owner can use /' + name + '.');
+    if (who.guest && !guestMay_(cmd)) throw new Error('Only the owner can use /' + name + '.');
     const reply = cmd.run(arg, cellarRecs_(who.guest), who.guest, who.chatId);
     if (reply) telegramSendLong_(reply.text, reply.buttons, who.chatId);  // /add sends its own messages
   } catch (err) {
@@ -2416,7 +2449,7 @@ function guestAiUse_(id, today) {
 
 // One AI look-up on the guest's own limits, then a reply that never gives away anything private:
 // a wine they can already see in the cellar gets "already in the cellar" (or "on its way");
-// anything else, whether new, one of your hidden bottles or one on your Watchlist, gets the same
+// anything else, whether new, one of your hidden bottles or one on your Watchlist (even when it's shown), gets the same
 // thanks. Only wines not in the cellar come to you, with 👀 Watch / ❌ Ignore. They're kept in
 // TG_SUGGESTIONS, apart from your drafts, so one can't push out or take over a draft of yours.
 const SUGGEST = { maxKept: 10, maxText: 200 };
@@ -2652,9 +2685,12 @@ function watchWine_(input) {
   return { rec: next, added: false, lower: lower, was: was };
 }
 
-// Every wine on the Watchlist, in the cellar's order. Owner only (the routes that call it need the login).
-function watchlistRecs_() {
-  return sortCellar_(readRows_(table_('Watchlist')).map(function (r) { return r.rec; }));
+// The Watchlist as this viewer may see it, in the cellar's order: friends and guests get no names of
+// who suggested a wine, and no prices, shops or notes you hide. Ask seesWatchlist_ first. Empty if
+// the tab isn't there yet (migrate() makes it), so the page still loads.
+function watchlistRecs_(owner) {
+  if (!SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Watchlist')) return [];
+  return sortCellar_(visibleRecs_('Watchlist', owner));
 }
 
 function watchRow_(id) {
@@ -2665,19 +2701,19 @@ function watchRow_(id) {
 
 // "Bought it" on the website: `wine` is the Add form, filled in from the Watchlist row and checked by
 // you. The bottle is added first and the row deleted after, so a failure part-way can't lose the wine.
-// Run under the lock (a write route). Returns { added, watchlist }.
+// Run under the lock (a write route). The response's snapshot has the list left.
 function boughtWine_(id, wine) {
   const found = watchRow_(id);
   const added = createWine_(wine);
   deleteRow_(table_('Watchlist'), found.row, found.rec.id);
-  return { added: added, watchlist: watchlistRecs_() };
+  return { added: added };
 }
 
-// Remove on the website's Watchlist card. Returns the list left.
+// Remove in the website's Watchlist section.
 function unwatchWine_(id) {
   const found = watchRow_(id);
   deleteRow_(table_('Watchlist'), found.row, found.rec.id);
-  return { watchlist: watchlistRecs_() };
+  return { id: found.rec.id };
 }
 
 // "S$150 at Crush" (or just the price, or just the shop, or '').
@@ -2697,10 +2733,11 @@ function watchText_(res) {
 }
 
 // /watchlist: each wine with its lowest price, where and when, and its notes; a search narrows it.
-function watchlistText_(q) {
-  const all = readRows_(table_('Watchlist')).map(function (r) { return r.rec; });
-  const recs = q ? searchRecs_(all, q) : sortCellar_(all);
+function watchlistText_(q, guest) {
+  const all = watchlistRecs_(!guest);
+  const recs = q ? searchRecs_(all, q) : all;
   if (!recs.length) {
+    if (guest) return 'Nothing on the watchlist' + (q ? ' matches “' + escH_(q) + '”.' : ' yet.');
     return q ? 'Nothing on your watchlist matches “' + escH_(q) + '”.'
       : 'Nothing on your watchlist yet. Add one with /watch 2019 rousseau gevrey / 180 @ wine connection, or tap 👀 on a label draft.';
   }

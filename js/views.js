@@ -29,6 +29,8 @@ export function toneOf(colour, lists = FALLBACK_LISTS) {
 export const SECTIONS = [
   { status: "In cellar", title: "In the cellar", source: "cellar" },
   { status: "On order", title: "On order", source: "cellar" },
+  // Only there when Code.gs sends it: always for the owner, for friends once it's shown in ⚙️ Settings.
+  { status: "Watchlist", title: "Watchlist", source: "watchlist" },
   { status: "Consumed", title: "Consumed", source: "consumed" },
 ];
 
@@ -161,15 +163,20 @@ function listed(state) {
   const { print } = state;
   const drinkNow = w => (windowState(w.window) || {}).key === "now";
   const ready = w => !(print && print.now && w.status === "In cellar") || drinkNow(w);
+  // Bottles hidden from friends stay off paper unless the Print card asks for them.
+  const allowed = w => !(print && w.hidden && !print.hidden);
   return SECTIONS
+    .filter(s => state[s.source])
     .filter(s => notes ? s.status === "Consumed" : state.filter === "All" || state.filter === s.status)
     .filter(s => !print || print.sections.includes(s.status))
-    .map(s => ({ s, items: state[s.source].filter(w => (s.source === "consumed" || w.status === s.status) && matches(w) && ready(w)).sort(sortFor(s.status, lists)) }));
+    .map(s => ({ s, items: state[s.source].filter(w => (s.source !== "cellar" || w.status === s.status) && matches(w) && ready(w) && allowed(w)).sort(sortFor(s.status, lists)) }));
 }
 
-/** How many bottles the list shows: the Print card's count. */
-export function listedBottles(state) {
-  return listed(state).reduce((n, { items }) => n + bottles(items), 0);
+/** What the list shows, for the Print card's count: bottles, and wines on the Watchlist (not bottles you have). */
+export function listedCount(state) {
+  const count = watched => listed(state).filter(({ s }) => (s.source === "watchlist") === watched)
+    .reduce((n, { items }) => n + bottles(items), 0);
+  return { bottles: count(false), watched: count(true) };
 }
 
 export function listHTML(state) {
@@ -180,11 +187,12 @@ export function listHTML(state) {
   for (const { s, items } of listed(state)) {
     if (state.filter === "All" && !items.length && (q || state.print || s.status !== "In cellar")) continue;
     const n = bottles(items);
-    html += `<section class="group"><h2 class="section-title">${s.title}<span class="count">${n} bottle${n === 1 ? "" : "s"}</span></h2>`;
+    html += `<section class="group"><h2 class="section-title">${s.title}<span class="count">${n} ${s.source === "watchlist" ? "wine" : "bottle"}${n === 1 ? "" : "s"}</span></h2>`;
     if (s.status === "Consumed" && !q) html += historyHTML(state.consumed, new Date(), currency);
     html += items.length
       ? `<ol class="list">${items.map(w => entryHTML(w, s.source, state.owner, lists, state.settings)).join("")}</ol>`
-      : `<p class="empty">${q ? "Nothing matches your search." : "Nothing here yet."}</p>`;
+      : `<p class="empty">${q ? "Nothing matches your search." : s.source === "watchlist" && state.owner
+        ? "Nothing on your Watchlist yet. Add wines with /watch in Telegram, or 👀 on a label draft." : "Nothing here yet."}</p>`;
     html += "</section>";
   }
   return html || `<p class="empty">Nothing matches your search.</p>`;
@@ -254,6 +262,12 @@ function entryHTML(w, source, owner, lists, settings) {
   if (source === "consumed") {
     if (w.consumedOn) meta.push(`<span>Consumed ${esc(formatDate(w.consumedOn))}</span>`);
     if (hasRating(w)) meta.push(`<span class="rating">${esc(w.rating)}<small>/10</small></span>`);
+  } else if (source === "watchlist") {
+    // The price column is the lowest seen; this says where and when.
+    const priced = w.price !== null && w.price !== undefined;
+    if (w.where || w.seen) meta.push(`<span class="place seen">${priced ? "Lowest seen" : "Seen"}${w.where ? ` at ${esc(w.where)}` : ""}${
+      w.seen ? `${w.where ? "," : ""} ${esc(formatDate(w.seen))}` : ""}</span>`);
+    if (w.suggestedBy) meta.push(`<span class="by">Suggested by ${esc(w.suggestedBy)}</span>`);
   } else {
     // A bottle on order shows no drinking window until it arrives (it's still saved, and shows then).
     if (w.status !== "On order") {
@@ -261,18 +275,21 @@ function entryHTML(w, source, owner, lists, settings) {
       const ws = windowState(w.window);
       if (ws) meta.push(`<span class="pill ${ws.key}">${ws.label}</span>`);
     }
-    if (w.storage) meta.push(`<span>${esc(w.storage)}</span>`);
+    if (w.storage) meta.push(`<span class="place">${esc(w.storage)}</span>`);
     if (w.status === "On order") {
       const due = arrivalWords(w, settings).due;
-      if (w.collectBy) meta.push(`<span>${esc(due)} ${esc(formatDate(w.collectBy))}${w.collectTime ? `, ${esc(w.collectTime)}` : ""}</span>`);
-      else if (w.arrival) meta.push(`<span>${esc(w.arrival)}</span>`);
+      if (w.collectBy) meta.push(`<span class="place">${esc(due)} ${esc(formatDate(w.collectBy))}${w.collectTime ? `, ${esc(w.collectTime)}` : ""}</span>`);
+      else if (w.arrival) meta.push(`<span class="place">${esc(w.arrival)}</span>`);
     }
   }
   if (owner && w.hidden) meta.push(`<span class="pill hidden">Hidden</span>`);
 
   const n = bottleCount(w);
   const id = esc(w.id);
-  const actions = !owner ? "" : `<div class="actions">
+  const actions = !owner ? "" : source === "watchlist" ? `<div class="actions">
+      <button class="btn" type="button" data-act="bought" data-id="${id}">Bought it</button>
+      <button class="btn" type="button" data-act="unwatch" data-id="${id}">Remove</button>
+    </div>` : `<div class="actions">
       <button class="btn" type="button" data-act="edit" data-id="${id}">Edit</button>
       ${source === "cellar" ? `<button class="btn" type="button" data-act="more" data-id="${id}">+1 bottle</button>` : ""}
       ${source === "cellar" && w.status === "On order" ? `<button class="btn" type="button" data-act="arrived" data-id="${id}">${esc(arrivalWords(w, settings).done)}</button>` : ""}
@@ -388,38 +405,4 @@ export function statsPageHTML(f, { currency = "", lists = FALLBACK_LISTS } = {})
     </section>`);
   }
   return parts.join("");
-}
-
-/* ---------- Watchlist card (owner only) ---------- */
-// The rows Code.gs's owner-only `watchlist` route sends, already in the cellar's order. The search
-// is the same rule as everywhere else (matchesSearch, like the bot's /watchlist).
-
-export function watchlistHTML(rows, { currency = "", query = "", lists = FALLBACK_LISTS } = {}) {
-  if (!rows) return `<p class="empty">Opening your Watchlist…</p>`;
-  if (!rows.length) return `<p class="empty">Nothing on your Watchlist yet. Add wines with /watch in Telegram, or 👀 on a label draft.</p>`;
-  const q = query.trim();
-  const shown = q ? rows.filter(w => matchesSearch(w, q)) : rows;
-  if (!shown.length) return `<p class="empty">Nothing on your Watchlist matches “${esc(q)}”.</p>`;
-  return `<ol class="list wl-list">${shown.map(w => {
-    const id = esc(w.id);
-    const price = w.price !== null && w.price !== undefined && w.price !== "" ? `${esc(currency)}${money(w.price)}` : "";
-    const meta = [
-      [w.region, w.grape, w.colour].filter(Boolean).length
-        ? `<span><i class="swatch" data-tone="${toneOf(w.colour, lists)}"></i>${esc([w.region, w.grape, w.colour].filter(Boolean).join(" · "))}</span>` : "",
-      price || w.where ? `<span>Lowest ${[price, w.where ? esc(w.where) : ""].filter(Boolean).join(" at ")}${w.seen ? `, ${esc(formatDate(w.seen))}` : ""}</span>` : "",
-      w.suggestedBy ? `<span>Suggested by ${esc(w.suggestedBy)}</span>` : "",
-    ].filter(Boolean);
-    return `<li class="entry" data-id="${id}">
-      <div class="vin${w.vintage ? "" : " nv"}" data-tone="${toneOf(w.colour, lists)}">${w.vintage ? esc(w.vintage) : "NV"}</div>
-      <div class="body">
-        <div class="line"><span class="title"><span class="producer">${esc(w.producer)}</span> <span class="cuvee wname">${esc(w.wine)}</span></span></div>
-        ${meta.length ? `<div class="meta">${meta.join("")}</div>` : ""}
-        ${w.notes ? `<p class="notes">${esc(w.notes)}</p>` : ""}
-        <div class="wl-actions">
-          <button class="btn primary" type="button" data-wl="bought" data-id="${id}">Bought it</button>
-          <button class="btn danger" type="button" data-wl="remove" data-id="${id}">Remove</button>
-        </div>
-      </div>
-    </li>`;
-  }).join("")}</ol>`;
 }
