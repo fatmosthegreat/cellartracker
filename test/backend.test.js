@@ -2280,3 +2280,44 @@ test('blank Lists and Settings tabs fall back to the defaults, and a cellar with
   ok('create', { wine: { producer: 'Roulot', wine: 'Meursault' } });
   assert.equal(ok('list').cellar.length, 1);
 });
+
+test('the tabs are fetched together in one trip, or one by one if that fails, with the same answers', () => {
+  const run = change => {
+    const c = freshCellar();
+    c.ok('update', { id: c.ok('list').cellar[0].id, wine: { notes: null, pinned: true } });
+    c.backend.withLock_(() => c.backend.watchWine_({ producer: 'Rousseau', wine: 'Gevrey-Chambertin', price: 180 }));
+    change(c.gas);
+    c.gas._together.count = 0;
+    const list = c.ok('list');
+    const trips = c.gas._together.count;
+    const added = c.ok('adjust', { id: list.cellar[0].id, delta: 2 });
+    assert.equal(added.cellar.find(w => w.id === list.cellar[0].id).bottles, 3, 'the reply has what was just saved');
+    const seen = JSON.stringify([list, added.consumed, added.watchlist.length, c.friend('list').settings])
+      .replace(/"(id|created|updated|seen)":"[^"]*"/g, '');
+    return { trips, seen };
+  };
+  const together = run(() => {});
+  assert.equal(together.trips, 1);
+  const fails = run(gas => { gas.Sheets.Spreadsheets.Values.batchGet = () => { throw new Error('quota'); }; });
+  assert.equal(fails.trips, 0);
+  assert.equal(fails.seen, together.seen);
+});
+
+test('a save is never based on tabs fetched together, only on the spreadsheet read under the lock', () => {
+  const { ok, gas, tab } = freshCellar();
+  const jadot = ok('list').cellar.find(w => w.producer === 'Jadot');
+  // The service answers with a stale count; the save must not build on it, nor the reply show it.
+  const real = gas.Sheets.Spreadsheets.Values.batchGet;
+  gas.Sheets.Spreadsheets.Values.batchGet = (id, opts) => {
+    const res = real(id, opts);
+    const cells = (res.valueRanges.find(v => v.range === "'Cellar'") || {}).values;
+    if (!cells) return res;
+    const at = cells[0].indexOf('bottles');
+    cells.slice(1).forEach(r => { r[at] = '99'; });
+    return res;
+  };
+  const res = ok('adjust', { id: jadot.id, delta: 1 });
+  assert.equal(res.result.bottles, 2);
+  assert.equal(res.cellar.find(w => w.id === jadot.id).bottles, 2);
+  assert.ok(tab('Cellar').rows.some(r => r.includes('Jadot') && r.includes('2')));
+});

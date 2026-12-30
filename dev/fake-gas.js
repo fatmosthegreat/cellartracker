@@ -80,6 +80,7 @@ function createFakeGas() {
   const sheets = [];
   const reads = {};  // for tests: how many times each tab was read
   const spreadsheet = {
+    getId: () => 'fake-spreadsheet',
     getSheetByName: name => sheets.find(s => s.name === name) || null,
     insertSheet: name => { const s = new Sheet(name); sheets.push(s); return s; },
     getSheets: () => sheets.slice(),
@@ -94,11 +95,27 @@ function createFakeGas() {
   // Telegram calls are recorded, not sent. Tests can set replies[method] = payload => body.
   const fetches = [];
   const replies = {};
+  const together = { count: 0 };
   const triggers = [];
   const service = { url: 'https://script.google.com/macros/s/fake/exec' };  // the deployed web app
 
   return {
     SpreadsheetApp: { getActiveSpreadsheet: () => spreadsheet, flush() {} },
+    // The Google Sheets API service. Like the real one: fails if a tab is missing, leaves off empty
+    // cells at the end of rows, and has no `values` for an empty tab.
+    Sheets: { Spreadsheets: { Values: { batchGet: (_id, { ranges }) => {
+      together.count++;
+      return { valueRanges: ranges.map(r => {
+        const sheet = spreadsheet.getSheetByName(r.replace(/^'|'$/g, ''));
+        if (!sheet) throw new Error(`Unable to parse range: ${r}`);
+        const values = sheet.getDataRange().getDisplayValues().map(row => {
+          let end = row.length;
+          while (end && row[end - 1] === '') end--;
+          return row.slice(0, end);
+        });
+        return values.length === 1 && !values[0].length ? { range: r } : { range: r, values };
+      }) };
+    } } } },
     Utilities: {
       getUuid: () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
         const r = Math.random() * 16 | 0;
@@ -180,6 +197,7 @@ function createFakeGas() {
     _fetches: fetches,          // for tests: Telegram calls made
     _replies: replies,          // for tests: fake Telegram responses
     _triggers: triggers,        // for tests: timers installed
+    _together: together,        // for tests: how many times the tabs were fetched together
     _reads: reads,              // for tests: tab reads, to check requests don't re-read
     _service: service,          // for tests: the deployed web app's URL
   };

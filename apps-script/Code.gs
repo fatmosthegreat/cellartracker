@@ -28,7 +28,7 @@ const API_VERSION = 1;
 
 // Change this whenever you change this file. status() compares it with the deployed web app's,
 // so you can tell when the web app is still running an older version.
-const BUILD = '2026-12-30.8';
+const BUILD = '2026-12-30.9';
 
 const SCHEMA = {
   Cellar: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'window', 'bottles', 'status',
@@ -627,26 +627,83 @@ function sameWine_(t, w) {
 // re-read only after this request writes to it. Every entry point starts with freshReads_(),
 // so hand edits in the sheet between requests are always picked up.
 let READS_ = {};
-function freshReads_() { READS_ = {}; }
+function freshReads_() { READS_ = {}; TOGETHER_ = null; }
 
 // Everything in a tab, as shown in the sheet: one request. Asking for the last row, the last column
 // and then the cells is three, and each trip to the sheet is slow (this was most of a page's wait).
 function wholeTab_(sh) { return sh.getDataRange().getDisplayValues(); }
 
+// The tabs a page load needs, fetched together in one trip by the Google Sheets API service (0.2–0.4 s
+// against 0.8–1.5 s one by one): { tab: its cells }, or {} when that isn't possible, and the tabs are
+// then read one by one. Fetched when the first of them is asked for, and each copy is used once.
+// Never under the lock: what a save is based on is always read straight from the spreadsheet.
+const PAGE_TABS = ['Settings', 'Lists', 'Cellar', 'Consumed', 'Watchlist'];
+let TOGETHER_ = null;
+let LOCKED_ = false;
+
+function readTogether_() {
+  if (LOCKED_) return {};
+  if (TOGETHER_) return TOGETHER_;
+  TOGETHER_ = {};
+  if (typeof Sheets === 'undefined') return TOGETHER_;  // the service isn't turned on
+  // After a save, only the tabs it didn't already read.
+  const tabs = PAGE_TABS.filter(function (n) {
+    return !READS_[n] && !(READS_.lookups && (n === LOOKUP_TABS.lists || n === LOOKUP_TABS.settings));
+  });
+  if (tabs.length < 2) return TOGETHER_;
+  try {
+    SpreadsheetApp.flush();  // the service only sees what has been written out
+    const res = Sheets.Spreadsheets.Values.batchGet(SpreadsheetApp.getActiveSpreadsheet().getId(),
+      { ranges: tabs.map(function (n) { return "'" + n + "'"; }) });
+    const got = {};
+    tabs.forEach(function (n, i) { got[n] = squareOff_(res.valueRanges[i].values); });
+    TOGETHER_ = got;
+  } catch (err) {
+    Logger.log('Reading the tabs one by one: ' + ((err && err.message) || err));
+  }
+  return TOGETHER_;
+}
+
+// The service leaves off empty cells at the end of rows; put them back, as text, like getDisplayValues().
+function squareOff_(values) {
+  const rows = values && values.length ? values : [[]];
+  const width = Math.max.apply(null, rows.map(function (r) { return r.length; }).concat([1]));
+  return rows.map(function (r) {
+    const out = r.map(function (v) { return v === null || v === undefined ? '' : String(v); });
+    while (out.length < width) out.push('');
+    return out;
+  });
+}
+
+// A page tab's cells, from the copy fetched with the others if there is one; null if there's no such tab.
+function tabCells_(name) {
+  const together = readTogether_();
+  if (has_(together, name)) {
+    const cells = together[name];
+    delete together[name];
+    return cells;
+  }
+  const sh = sheet_(name);
+  return sh ? wholeTab_(sh) : null;
+}
+
+function sheet_(name) { return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name); }
+function hasTab_(name) { return !!READS_[name] || has_(readTogether_(), name) || !!sheet_(name); }
+
 // A tab plus where each schema field sits in it, looked up by header name. The header and the
 // rows come from a single read.
 function table_(name) {
   if (READS_[name]) return READS_[name];
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
-  if (!sh) throw new Error('No "' + name + '" tab. Run setup() in the script editor.');
-  const values = wholeTab_(sh);
+  const values = tabCells_(name);
+  if (!values) throw new Error('No "' + name + '" tab. Run setup() in the script editor.');
   const width = values[0].length;
   const header = values[0].map(trim_);
   const col = {};
   header.forEach(function (h, i) { if (h && !(h in col)) col[h] = i; });
   const missing = SCHEMA[name].filter(function (f) { return !(f in col); });
   if (missing.length) throw new Error('The ' + name + ' tab is missing columns: ' + missing.join(', ') + '. Run migrate().');
-  const t = { name: name, sh: sh, col: col, width: width, rows: null };
+  // The sheet itself is only looked up when something needs it (a write, or reading again after one).
+  const t = { name: name, get sh() { return sheet_(name); }, col: col, width: width, rows: null };
   t.rows = rowsFrom_(t, values.slice(1));
   READS_[name] = t;
   return t;
@@ -713,7 +770,8 @@ function formatCell_(field, value) {
 }
 
 function appendRow_(t, cells) {
-  t.sh.getRange(t.sh.getLastRow() + 1, 1, 1, cells.length).setNumberFormat('@').setValues([cells]);
+  const sh = t.sh;
+  sh.getRange(sh.getLastRow() + 1, 1, 1, cells.length).setNumberFormat('@').setValues([cells]);
   t.rows = null;
 }
 
@@ -806,12 +864,11 @@ function writeSetting_(key, value) {
 // A Lists or Settings tab: its rows (below the header), the sheet, and at(header) → the column
 // index (0-based, ignoring case), or -1. null if the tab is missing or empty.
 function lookupTab_(name) {
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
-  if (!sh) return null;
-  const v = wholeTab_(sh);
+  const v = tabCells_(name);
+  if (!v) return null;
   if (v.length === 1 && v[0].join('') === '') return null;  // an empty tab reads as one blank cell
   const head = v[0].map(function (h) { return trim_(h).toLowerCase(); });
-  return { sh: sh, width: head.length, rows: v.slice(1), at: function (h) { return head.indexOf(h.toLowerCase()); } };
+  return { get sh() { return sheet_(name); }, width: head.length, rows: v.slice(1), at: function (h) { return head.indexOf(h.toLowerCase()); } };
 }
 
 /* ============================== Passkey ============================== */
@@ -2691,7 +2748,7 @@ function watchWine_(input) {
 // who suggested a wine, and no prices, shops or notes you hide. Ask seesWatchlist_ first. Empty if
 // the tab isn't there yet (migrate() makes it), so the page still loads.
 function watchlistRecs_(owner) {
-  if (!SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Watchlist')) return [];
+  if (!hasTab_('Watchlist')) return [];
   return sortCellar_(visibleRecs_('Watchlist', owner));
 }
 
@@ -2962,11 +3019,14 @@ function withLock_(fn) {
   // Anything read before the lock may be out of date by now (another request may have written
   // while this one waited), so locked work always starts from a fresh read of the sheet.
   freshReads_();
+  const was = LOCKED_;
+  LOCKED_ = true;
   try {
     const result = fn();
     SpreadsheetApp.flush();
     return result;
   } finally {
+    LOCKED_ = was;
     lock.releaseLock();
   }
 }
