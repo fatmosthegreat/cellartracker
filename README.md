@@ -1,53 +1,155 @@
-# The Cellar
+<div align="center">
 
-My wine cellar, as a list you can browse: **[fatmosthegreat.github.io/cellartracker](https://fatmosthegreat.github.io/cellartracker/)**
+# 🍷 The Cellar
 
-It's set out like a restaurant wine list: what's in the cellar, what's on its way, and what's been opened.
+**My wine cellar, set out like a restaurant wine list.**
 
-## Features
+What's in the cellar, what's on its way, and what's been opened.
 
-**Browsing the cellar**
-- **In the cellar:** every bottle, with its vintage, producer, region, grape, price paid and drinking window, grouped by colour.
+[![Tests](https://github.com/fatmosthegreat/cellartracker/actions/workflows/test.yml/badge.svg)](https://github.com/fatmosthegreat/cellartracker/actions/workflows/test.yml)
+
+### [Browse the cellar →](https://fatmosthegreat.github.io/cellartracker/)
+
+<a href="https://fatmosthegreat.github.io/cellartracker/">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/home-dark.png">
+  <img src="docs/home-light.png" alt="The front page: totals, a timeline of when to open each bottle, and the list with vintages, drinking windows and prices" width="760">
+</picture>
+</a>
+
+<sub>Shown with sample bottles.</sub>
+
+</div>
+
+## What you can do
+
+| You can… | |
+|---|---|
+| 🍾 **Browse** | Every bottle with its vintage, region, grape, price and drinking window |
+| ⏳ **See when to open** | A timeline of drinking windows: opening soon, closing soon or overdue |
+| 🔎 **Search** | "pinot 2018" or "romanee", accents or not. Start with "notes" to search tasting notes |
+| 📊 **Look at the numbers** | What's ready to drink, splits by colour, grape and region, ratings and value |
+| 📝 **Read tasting notes** | Tap an opened bottle for its rating, notes and when it was opened |
+| 🖨️ **Print a wine list** | A clean, menu-style printout of any part of the cellar |
+| 📱 **Keep it on your phone** | Add to Home Screen opens it full-screen, in light or dark mode |
+
+Visitors can look but not change anything. Some details, such as prices, only show when I choose to share them.
+
+<div align="center">
+<table>
+<tr>
+<td align="center">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/stats-dark.png"><img src="docs/stats-light.png" alt="The stats card: bottles by colour, grape and region" width="300"></picture>
+<br><b>The cellar in numbers</b>
+</td>
+<td align="center">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/tasting-dark.png"><img src="docs/tasting-light.png" alt="A tasting card: the wine, its rating, when it was opened and the tasting notes" width="300"></picture>
+<br><b>A tasting card</b>
+</td>
+</tr>
+</table>
+</div>
+
+## The details
+
+<details>
+<summary><b>The list and the timeline</b></summary>
+<br>
+
+- **In the cellar:** every bottle, ordered by colour, then producer.
 - **On order:** bottles bought but not here yet, marked for collection or delivery, with the date they're due. Their drinking window shows once they arrive.
-- **Watchlist:** wines I'm keeping an eye on but haven't bought, each with the lowest price seen, where and when. Visitors only see it when I choose to show it.
-- **When to open:** a timeline of drinking windows, with a line for today, kept short at up to 5 bottles. Chips pick which: *All* (every bottle, the ones pinned from Edit on top, with *Show more* past the first 5), *Opening* next year, *Closing* this year or next, and *Overdue*; those three only show when they have a bottle. Each bottle is marked *Drink now*, *Not ready* or *Past its window*.
-- **Search** by producer, wine, region, grape, colour or vintage. Every word you type must match, so "pinot 2018" finds the 2018 Pinot Noirs, and accents don't matter, so "romanee" finds "Romanée". Start with "notes" to search the tasting notes of opened bottles instead, e.g. "notes corked".
-- **Filters** for everything, In the cellar, On order, Consumed, and the Watchlist when it's shown.
-- **Totals** at the top: bottles in the cellar, on order and consumed, and what the bottles on the shelf cost (bottles on order aren't counted until they arrive).
-- **Stats:** *More stats* under the totals opens the cellar in numbers.
-  - **The cellar:** what's ready to drink, what to hold, and the split by colour, grape and region.
-  - **Opened bottles:** what you've opened, by the same splits.
-  - **Ratings:** average, median, the top-rated bottles, and average ratings by colour, grape and region.
-  - **Value:** the total, the average, median and spread of prices, and the priciest bottles. It counts bottles in the cellar and already opened, but not ones still on order. Value only shows when prices aren't hidden.
-  - **Same as the Telegram bot:** these are the same figures as the bot's `/stats` and `/value`.
+- **Watchlist:** wines I'm keeping an eye on but haven't bought, with the lowest price seen, where and when. It only shows when I choose to share it.
+- **Consumed:** every bottle opened, newest first, with the average rating, money spent, best bottle and favourite producers and grapes.
+- **When to open:** up to 5 bottles at a time.
+  - *All* has every bottle in the cellar with a drinking window, pinned ones on top. *Show more* opens the rest.
+  - *Opening* is next year, *Closing* is this year or next, and *Overdue* is past its window. Each only shows when it has a bottle.
+- **Totals:** the cost "on the shelf" leaves out bottles on order until they arrive.
 
-**Bottles already opened**
-- **Consumed:** every bottle opened, newest first.
-- **Tasting cards:** tap a bottle to see its rating, tasting notes, region, grape, the date it was opened, the price and when it was bought.
-- **Drinking history:** how many bottles, average rating, money spent, the best bottle, and favourite producers and grapes.
+</details>
 
-**Anywhere**
-- **Print the list:** a clean, menu-style printout, or a PDF from the print dialog. Search first to print only some wines (say "chardonnay" or "vosne romanee"), then pick the sections (in the cellar, on order, the Watchlist when it's shown, consumed), only the ones to drink now, and whether prices, drinking windows, notes and where bottles are show. Bottles I hide from friends are left off unless I ask for them.
-- **Home-screen app:** on a phone, **Add to Home Screen** opens it full-screen with its own icon.
-- **Light and dark mode**, following your device.
+<details>
+<summary><b>Stats</b></summary>
+<br>
 
-**For me, the owner**
-- **Editing:** add, edit, record opened bottles and mark orders as arrived from the page, after logging in with a passkey. Quick changes like +1 bottle can be undone from the message that confirms them, and a half-filled form asks before it's closed.
-- **✨ Fill in with AI:** Add a bottle opens on it, ready to type ("Fill in yourself" opens the form instead): type a rough name (spelling mistakes are fine) or take or choose a photo of the label (shown as a preview you can remove), and the form fills in the producer, wine, vintage, colour, grape and region it finds, without wiping anything you've typed, ready to check and save.
-- **👀 Watchlist buttons:** wines are added from the Telegram bot. On the page, each one also shows me which guest suggested it, and has two buttons:
-  - **Bought it:** opens the Add form already filled in, to add the wine to the cellar or as on order, and takes it off the Watchlist.
-  - **Remove:** takes a wine off.
-- **Showing the Watchlist to friends:** off until I tick it in ⚙️ Settings. Friends then see the wines without the buttons, and guests can use /watchlist in the bot. Prices, shops and notes stay hidden if I hide those, and who suggested a wine is never shown.
-- **Hide from friends:** keep particular bottles out of the public list.
-- **⚙️ Settings:** choose what friends see: prices, where a bottle is, order details, cellar notes and tasting notes can each be hidden, and the Watchlist can be shown. Hidden details are never sent to anyone who isn't logged in; a hidden price shows as **. Prices and the Watchlist are hidden to start with.
-- **Telegram bot:**
-  - look up the cellar from Telegram (everything, what's ready to drink, windows closing soon, what's on order, search, and `/stats`: counts and breakdowns of the collection, what's been drunk and ratings), see what your bottles cost with `/value`, the one place for prices: each wine, the total, the average, median and spread, and your priciest bottles, for bottles in the cellar and already opened but not ones still on order, for everything or part of it, or only what you've opened (e.g. /value burgundy, /value consumed pinot noir), search past tasting notes (/notes), and record opened or arrived bottles (opening a bottle asks you to confirm first, then asks how it was: reply with a rating out of 10 and a note, e.g. 8.5 lovely, still tight, or skip it; the note goes above any notes the bottle already had)
-  - send a photo of a label, or type a wine's name with /add (spelling mistakes are fine, and the price can follow a /, e.g. /add 2019 rousseau gevrey / 150), to add that bottle: the bot works out the producer, wine, vintage, colour, grape and region, and shows a draft listing every detail (the missing ones marked) to check, fix or retry before anything is added. Changes are typed plainly, e.g. `vintage 2019, price 150` or `2028-2040`, as a reply or just as the next message
-  - keep an eye on a wine without buying it: /watch with its name, the price and where you saw it (e.g. /watch 2019 rousseau gevrey / 180 @ wine connection), or 👀 Watch instead on a label photo's draft. /watchlist shows them with the lowest price seen, where and when; seeing a wine again at a lower price updates it
-  - a bottle you've ordered is added the same way with /order: one tap on the draft says whether you're collecting it or having it delivered, then the bot asks when it's due (e.g. 5 Dec, friday, tomorrow 3pm)
-  - reminders when a wine's drinking window opens
-  - a reminder six months before a window closes
-  - a reminder the day before and the day bottles on order are due to be collected or delivered, and a weekly nudge while they're overdue or have no due date
-  - guests can look up the cellar too, by sending the bot a join phrase I give them, following the same visibility settings as the website without seeing hidden bottles or changing anything, and I can see and remove them from the bot with /guests. Guests can suggest a wine with /suggest or a photo of its label; it comes to me to add to my watchlist or ignore, and each guest has their own small daily and monthly allowance of look-ups
+*More stats*, under the totals, opens the cellar in numbers.
 
-The list is read-only for visitors. The data lives in a Google Sheet.
+- **The cellar:** what's ready to drink, what to hold, and the split by colour, grape and region.
+- **Opened bottles:** how many, by the same splits.
+- **Ratings:** average, median, the top-rated bottles, and averages by colour, grape and region.
+- **Value:** the total, average, median and spread of prices, and the priciest bottles. It covers bottles in the cellar and already opened, and only shows when prices are shared.
+
+</details>
+
+<details>
+<summary><b>Printing</b></summary>
+<br>
+
+Search first to print only some wines, say "chardonnay". Then choose:
+
+- **Sections:** in the cellar, on order, consumed, and the Watchlist when it's shown.
+- **Only the ones to drink now.**
+- **What each line shows:** prices, drinking windows, notes and where bottles are.
+
+Save as a PDF from the print dialog.
+
+</details>
+
+## Behind the scenes
+
+I look after the cellar from the page itself, or by messaging a Telegram bot.
+
+| On the page | In Telegram |
+|---|---|
+| ✨ Photograph a label or type a rough name, and AI fills in the details | 📷 Send a photo of a label to add the bottle |
+| ✏️ Add, edit and delete, mark orders as arrived, record opened bottles | 💬 Rate a bottle just by replying `8.5 lovely, still tight` |
+| 👀 Buy a wine off the Watchlist in a tap or two | 🏷️ Track the lowest price seen for a wine |
+| 🔒 Choose exactly what friends can see | ⏰ Get reminders when a window opens or closes, or an order is due |
+
+<details>
+<summary><b>More on running it from the page</b></summary>
+<br>
+
+- **✨ Fill in with AI:** spelling mistakes are fine. It finds the producer, wine, vintage, colour, grape and region without wiping anything already typed, and nothing is saved until I've checked it.
+- **Undo:** quick changes like +1 bottle can be undone, and a half-filled form asks before it closes.
+- **Watchlist:** wines are added from Telegram. *Bought it* opens the form already filled in and takes the wine off the list. *Remove* just takes it off.
+- **What friends see:** prices, where a bottle is, order details, cellar notes and tasting notes can each be hidden, and the Watchlist can be shown. Single bottles can be hidden too.
+  - Hidden details are never sent to anyone who isn't logged in. A hidden price shows as \*\*.
+  - Prices and the Watchlist are hidden to start with.
+  - Bottles hidden from friends are left off printouts unless I ask for them.
+
+</details>
+
+<details>
+<summary><b>More on the Telegram bot</b></summary>
+<br>
+
+**Looking things up**
+
+| Command | What it does |
+|---|---|
+| `/cellar` `/ready` `/closing` `/incoming` | Everything, what to drink now, windows closing soon, and orders on their way |
+| `/stats` | Counts, splits and ratings, the same figures as the page |
+| `/value burgundy` | What bottles cost: each wine, the total, the average and the priciest |
+| `/notes corked` | Search past tasting notes |
+| *any other text* | Search the cellar |
+
+**Making changes**
+
+| Command | What it does |
+|---|---|
+| `/add 2019 rousseau gevrey / 150` | Add a bottle, with its price after the `/` |
+| `/order 2019 rousseau gevrey / 150` | Add a bottle on its way; the bot asks if it's collected or delivered, and when |
+| `/watch 2019 rousseau gevrey / 180 @ wine connection` | Keep an eye on a wine. `/watchlist` lists them, and a lower price updates it |
+| `/opened` `/arrived` `/add1` | Record a bottle opened or arrived, or one more of a wine |
+
+- **Drafts:** every new bottle comes back as a draft to check first. Changes are typed plainly, such as `vintage 2019, price 150` or `2028-2040`.
+- **Ratings:** after opening a bottle, the bot asks how it was. A note goes above any the bottle already had.
+- **Reminders:** when a window opens, six months before one closes, and around the day an order is due.
+- **Guests:** friends with the join phrase can look things up, seeing only what the page shows visitors. They can suggest a wine with `/suggest` or a photo of its label, and I decide whether to watch it. `/guests` lists them and removes them.
+
+</details>
+
+<div align="center">
+<br>
+<sub>The bottles live in a Google Sheet. The page is plain HTML, CSS and JavaScript, with no frameworks.</sub>
+</div>
