@@ -309,26 +309,30 @@ function entryHTML(w, source, owner, lists, settings) {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-// "Red  ████████░░  4 · 80%" rows; colours get their tone.
+// A bar's tone: a colour's own, or for a grape or region, that of most of its bottles (Code.gs sends
+// it as `colour`: Chardonnay → White → straw).
+const barTone = (r, lists, field) => toneOf(field === "colour" ? r.name : r.colour, lists);
+
+// "Red  ████████░░  4 · 80%" rows, each bar in its wine's colour.
 function barsHTML(title, rows, lists, field) {
   if (!rows || !rows.length) return "";
   return `<div class="sp-bars"><h5>${title}</h5><ul>${rows.map(r => `<li>
     <span class="sp-name">${esc(r.name)}</span>
-    <span class="sp-bar"${field === "colour" ? ` data-tone="${toneOf(r.name, lists)}"` : ""}><i style="width:${Math.max(2, Math.min(100, Number(r.pct) || 0))}%"></i></span>
+    <span class="sp-bar" data-tone="${barTone(r, lists, field)}"><i style="width:${Math.max(2, Math.min(100, Number(r.pct) || 0))}%"></i></span>
     <span class="sp-n">${r.bottles} · ${r.pct}%</span></li>`).join("")}</ul></div>`;
 }
 
-// Average ratings by colour, grape or region.
-function avgHTML(title, rows) {
+// Average ratings by colour, grape or region, each bar in its wine's colour.
+function avgHTML(title, rows, lists, field) {
   if (!rows || !rows.length) return "";
   return `<div class="sp-bars"><h5>${title}</h5><ul>${rows.map(r => `<li>
     <span class="sp-name">${esc(r.name)}</span>
-    <span class="sp-bar"><i style="width:${Math.max(2, Math.min(100, r.avg * 10))}%"></i></span>
+    <span class="sp-bar" data-tone="${barTone(r, lists, field)}"><i style="width:${Math.max(2, Math.min(100, r.avg * 10))}%"></i></span>
     <span class="sp-n">${r.avg.toFixed(1)}/10 · ${r.count}</span></li>`).join("")}</ul></div>`;
 }
 
 const breakdownsHTML = (by, lists) => [
-  barsHTML("By colour", by.colour, lists, "colour"), barsHTML("By grape", by.grape), barsHTML("By region", by.region),
+  barsHTML("By colour", by.colour, lists, "colour"), barsHTML("By grape", by.grape, lists), barsHTML("By region", by.region, lists),
 ].join("");
 
 const wineLine = w => `${esc(w.vintage || "NV")} <span class="producer">${esc(w.producer)}</span> <span class="wname">${esc(w.wine)}</span>`;
@@ -363,7 +367,7 @@ export function statsPageHTML(f, { currency = "", lists = FALLBACK_LISTS } = {})
       <div class="stats"><span><b>${r.count}</b> rated</span><span>Mean <b>${rating(r.mean)}</b></span><span>Median <b>${rating(r.median)}</b></span>
         <span>Mode <b>${modesText(r.modes, m => `${m}/10`)}</b></span></div>
       <div class="sp-bars"><h5>Top rated</h5><ol class="sp-wines">${r.top.map(w => `<li>${wineLine(w)} <b>${esc(w.rating)}/10</b></li>`).join("")}</ol></div>
-      ${avgHTML("By colour", r.by.colour)}${avgHTML("By grape", r.by.grape)}${avgHTML("By region", r.by.region)}`}
+      ${avgHTML("By colour", r.by.colour, lists, "colour")}${avgHTML("By grape", r.by.grape, lists)}${avgHTML("By region", r.by.region, lists)}`}
   </section>`);
 
   if (v) {

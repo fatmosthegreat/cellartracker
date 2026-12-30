@@ -1125,8 +1125,14 @@ test('/watch reads the wine like /add; the price and shop stay out of Claude; �
   const fix = c.calls(c.press(draft.buttons.Fix, draft.messageId), 'sendMessage')[0];
   assert.match(fix.payload.text, /region: Burgundy\nnotes: \nprice: 180\nwhere: Wine Connection<\/pre>/, 'no window or order rows');
 
+  // A watch draft stays one (DRAFT_KINDS): "status On order" doesn't give it order rows or buttons.
+  const still = c.draft(c.reply(draft.messageId, 'status: On order'));
+  assert.match(still.text, /\n👀 <u>For your watchlist<\/u>\n/);
+  assert.doesNotMatch(still.text, /On order|Arrival|Due|Window/);
+  assert.deepEqual(Object.keys(still.buttons), ['Watch', 'Fix', 'Retry', 'Cancel']);
+
   // 👀 Watch: on the Watchlist tab, not in the cellar, and never sent to the page.
-  assert.match(c.sent(c.press(draft.buttons.Watch, draft.messageId)),
+  assert.match(c.sent(c.press(still.buttons.Watch, still.messageId)),
     /^👀 Watching <b>2019<\/b> Domaine Duroché · <i>Gevrey-Chambertin 1er Cru Lavaut St-Jacques<\/i> · S\$180 at Wine Connection\.$/);
   assert.equal(c.byName(c.ok('list').cellar, 'Domaine Duroché').length, 0);
   assert.doesNotMatch(JSON.stringify(c.ok('list')), /Wine Connection/);
@@ -2020,7 +2026,9 @@ test('stats route: the bot\'s figures as data, from only what the viewer may see
   assert.equal(mine.collection.inCellar, 4);
   assert.equal(mine.collection.onOrder, 1);
   assert.equal(mine.consumption.opened, 1);
-  assert.deepEqual(mine.collection.by.colour, [{ name: 'Red', bottles: 4, pct: 80 }, { name: 'White', bottles: 1, pct: 20 }]);
+  assert.deepEqual(mine.collection.by.colour, [{ name: 'Red', bottles: 4, pct: 80, colour: 'Red' }, { name: 'White', bottles: 1, pct: 20, colour: 'White' }]);
+  assert.deepEqual(mine.collection.by.grape.map(g => [g.name, g.colour]), [['Pinot Noir', 'Red'], ['Chardonnay', 'White'], ['Gamay', 'Red']],
+    'each grape carries the colour of most of its bottles, for its bar');
   assert.equal(mine.ratings.count, 1);
   assert.equal(mine.ratings.top[0].producer, 'Penfolds');
   // Value, like /value: in the cellar + opened, never on order (Sample: 150, 140, 152, 313 + 88).
@@ -2094,4 +2102,98 @@ test('Watchlist on the website: owner-only routes; Bought it adds the bottle the
   const left = ok('unwatch', { id: roulot.id });
   assert.deepEqual(left.result.watchlist, []);
   assert.equal(byName(left.cellar, 'Roulot').length, 0);
+});
+
+test('names typed by a user only match real commands, stats, actions and buttons, never built-ins like "constructor"', () => {
+  const { say, sent, backend } = freshBot();
+  assert.match(sent(say('/constructor')), /I don't know \/constructor\. Try \/help\./);
+  assert.match(sent(say('/stats constructor')), /Unknown stat “constructor”/);
+  assert.match(sent(say('/stats __proto__')), /Unknown stat “__proto__”/);
+  assert.match(backend.handle_({ action: 'constructor' }).error, /Unknown action "constructor"/);
+  assert.match(backend.handle_({ action: '__proto__' }).error, /Unknown action "__proto__"/);
+});
+
+test('every kind of button refuses a guest; an unknown button has expired', () => {
+  const c = guestBot();
+  const jadot = c.byName(c.ok('list').cellar, 'Jadot')[0];
+  assert.match(c.sent(c.press('unguest:999', 70, '555')), /^Only the owner can remove guests\.$/);
+  assert.match(c.gas.PropertiesService.getScriptProperties().getProperty('TELEGRAM_GUESTS'), /Kim/, 'nobody was removed');
+  assert.match(c.sent(c.press('sug:watch:abc', 70, '555')), /^Only the owner can do that\.$/);
+  assert.match(c.sent(c.press('lbl:ok:abc', 70, '555')), /Only the owner can change the cellar\./);
+  assert.match(c.sent(c.press('drink:' + jadot.id, 70, '555')), /Only the owner can change the cellar\./);
+  assert.match(c.sent(c.press('nope:' + jadot.id, 70)), /That button has expired\./);
+  assert.match(c.sent(c.press('constructor:' + jadot.id, 70)), /That button has expired\./);
+  assert.equal(c.byName(c.ok('list').cellar, 'Jadot')[0].bottles, jadot.bottles, 'nothing changed');
+});
+
+test('rating from the bot: after 🍷 Yes, opened, a reply like "8.5 lovely, still tight" saves the rating and note, with no Claude call', () => {
+  const c = labelBot();
+  const open = producer => {
+    const btn = c.buttons(c.say('/opened ' + producer))[0];
+    const yes = c.buttons(c.press(btn.callback_data, 7)).find(b => /Yes/.test(b.text));
+    return c.press(yes.callback_data, 7);
+  };
+  const consumed = producer => c.byName(c.ok('list').consumed, producer)[0];
+
+  // Opening asks, with the reply box open; the confirmation no longer sends you to the website.
+  const opened = open('duroche');
+  assert.match(c.sent(opened), /Opened .*Duroche[\s\S]*That was the last one\.$/m);
+  assert.doesNotMatch(c.sent(opened), /on the website/);
+  const ask = c.calls(opened, 'sendMessage').find(f => /How was it\?/.test(f.payload.text));
+  assert.equal(ask.payload.reply_markup.force_reply, true);
+  const askId = c.lastMessageId();
+
+  // A reply that isn't a rating is refused, and nothing changes.
+  assert.match(c.sent(c.reply(askId, 'lovely')), /Start with a rating from 0 to 10/);
+  assert.equal(consumed('Duroche').rating, null);
+
+  const saved = c.reply(askId, '8.5 lovely, still tight');
+  assert.equal(c.calls(saved, 'anthropic').length, 0);
+  assert.match(c.sent(saved), /⭐ <b>2018<\/b> Duroche · <i>Vosne-Romanée<\/i> · <b>8\.5\/10<\/b>\n<i>lovely, still tight<\/i>\nSaved\./);
+  assert.equal(consumed('Duroche').rating, 8.5);
+  assert.equal(consumed('Duroche').notes, 'lovely, still tight');
+  // Answered once: replying again is just a search now.
+  assert.doesNotMatch(c.sent(c.reply(askId, '9')), /Saved/);
+
+  // Not a reply: a message starting with a rating, soon after, answers the newest question. A note goes
+  // above the notes the bottle already had, which are kept.
+  open('jadot');
+  c.ok('update', { id: consumed('Jadot').id, wine: { notes: 'cellar note' } });
+  assert.match(c.sent(c.say('9/10 bright')), /<b>9\/10<\/b>\n<i>bright<\/i>\nSaved\./);
+  assert.equal(consumed('Jadot').rating, 9);
+  assert.equal(consumed('Jadot').notes, 'bright\ncellar note');
+  // With nothing waiting, a number is a search as before.
+  assert.doesNotMatch(c.sent(c.say('7 great')), /Saved/);
+
+  // A due date for a recent order draft goes to the draft, not to a waiting rating question.
+  open('coudray');
+  c.say('/order 2019 rousseau gevrey');
+  const dueCalls = c.say('5 dec');
+  assert.doesNotMatch(c.sent(dueCalls), /Saved/);
+  assert.match(c.sent(dueCalls), /📅 Due: 5 Dec/);
+  assert.equal(consumed('Coudray-Bizot').rating, null);
+
+  // A bare "9/10" (also a date, 9 Oct) is always a rating, even with a draft waiting.
+  c.say('/add 2019 rousseau gevrey');
+  open('leflaive');
+  assert.match(c.sent(c.say('9/10')), /Saved\./);
+  assert.equal(consumed('Leflaive').rating, 9);
+  const drafts = JSON.parse(c.gas.PropertiesService.getScriptProperties().getProperty('TG_DRAFTS'));
+  assert.ok(!Object.values(drafts).some(d => /-10-09$/.test(d.collectBy || '')), 'no draft got 9 Oct as a due date');
+
+  // Guests can't answer one.
+  c.ok('create', { wine: { producer: 'Roulot', wine: 'Meursault', colour: 'White' } });
+  open('roulot');
+  c.gas.PropertiesService.getScriptProperties().setProperties({ TELEGRAM_GUESTS: JSON.stringify([{ id: '555', name: 'Sam' }]) });
+  assert.doesNotMatch(c.sent(c.say('10 superb', '555')), /Saved/);
+  assert.equal(consumed('Roulot').rating, null);
+
+  // What counts as a rating.
+  const r = c.backend.ratingReply_;
+  assert.deepEqual(r('8.5 lovely, still tight'), { rating: 8.5, note: 'lovely, still tight' });
+  assert.deepEqual(r('8,5'), { rating: 8.5, note: '' });
+  assert.deepEqual(r('10/10 - superb'), { rating: 10, note: 'superb' });
+  assert.equal(r('2019 duroche'), null);
+  assert.equal(r('11 nice'), null);
+  assert.equal(r('lovely'), null);
 });

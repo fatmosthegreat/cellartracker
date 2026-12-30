@@ -251,6 +251,11 @@ test("stats page: draws the server's figures; no Value part when it isn't sent; 
   assert.match(text(friend), /4 in the cellar 1 on order/);
   assert.match(text(friend), /3 drink now 1 to hold/);
   assert.match(friend, /data-tone="white"><i style="width:20%">/);
+  // A grape's bar takes the colour of its wines (Code.gs sends it): Chardonnay is straw, Pinot Noir red.
+  const grapes = statsPageHTML({ ...figures, collection: { ...figures.collection, by: { colour: [], region: [],
+    grape: [{ name: "Pinot Noir", bottles: 3, pct: 75, colour: "Red" }, { name: "Chardonnay", bottles: 1, pct: 25, colour: "White" }] } } });
+  assert.match(grapes, /Chardonnay<\/span>\s*<span class="sp-bar" data-tone="white">/);
+  assert.match(grapes, /Pinot Noir<\/span>\s*<span class="sp-bar" data-tone="red">/);
   assert.match(friend, /&lt;b&gt;Gamay&lt;\/b&gt;/);
   assert.match(text(friend), /Nothing opened yet\. .*No rated bottles yet\./);
   assert.doesNotMatch(friend, /Value|S\$/);

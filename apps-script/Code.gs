@@ -28,7 +28,7 @@ const API_VERSION = 1;
 
 // Change this whenever you change this file. status() compares it with the deployed web app's,
 // so you can tell when the web app is still running an older version.
-const BUILD = '2026-12-30.2';
+const BUILD = '2026-12-30.6';
 
 const SCHEMA = {
   Cellar: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'window', 'bottles', 'status',
@@ -60,6 +60,7 @@ const PROP = {
   guestAiUses: 'AI_GUEST_USES',     // guests' AI look-ups: { day, pool, guests }
   suggestions: 'TG_SUGGESTIONS',    // guests' suggestions waiting for your tap
   drafts: 'TG_DRAFTS',              // drafts waiting for a tap
+  ratings: 'TG_RATINGS',            // bottles you just opened, waiting for a rating reply
 };
 
 // A bottle's status. Behaviour depends on it, so it stays in code rather than the Lists tab.
@@ -321,7 +322,7 @@ function handle_(req) {
   const fail = function (extra) { return Object.assign({ ok: false, apiVersion: API_VERSION, build: BUILD }, extra); };
   try {
     req = req || {};
-    const route = ROUTES[req.action];
+    const route = has_(ROUTES, req.action) ? ROUTES[req.action] : null;
     if (!route) throw new Error('Unknown action "' + req.action + '".');
     // The page logs in once with the passkey and then sends the token `login` returned. A passkey,
     // when sent, is always the one checked.
@@ -1306,7 +1307,7 @@ const TG_COMMANDS = {
     const search = m && m[2] ? m[2].trim() : '';
     if (sub === 'value') return TG_COMMANDS.value.run(search, recs, guest);
     if (sub) {
-      const view = STATS_VIEWS[sub];
+      const view = has_(STATS_VIEWS, sub) ? STATS_VIEWS[sub] : null;
       if (!view) return { text: 'Unknown stat “' + escH_(sub) + '”. Try /stats collection, consumption or ratings, or /value for prices.' };
       return { text: view(search, recs, guest) };
     }
@@ -1383,7 +1384,8 @@ const TG_COMMANDS = {
         '\n📷 Send a photo of a label to add that bottle, or tap 👀 on its draft to watch it instead.' +
         '\n\n<b>Tips</b>\n/add 2019 rousseau gevrey / 150 adds it with its price. /order does the same for a bottle on its way.' +
         '\n/watch 2019 rousseau gevrey / 180 @ wine connection keeps an eye on it, with the lowest price you\'ve seen and where.' +
-        '\nOn a draft, send 2028-2040, price 150, vintage 2019 or due friday 3pm. Several at once: vintage 2019, price 150') };
+        '\nOn a draft, send 2028-2040, price 150, vintage 2019 or due friday 3pm. Several at once: vintage 2019, price 150' +
+        '\nAfter /opened, reply with a rating out of 10 and a note, e.g. 8.5 lovely, still tight') };
   } },
 };
 TG_COMMANDS.start = { help: '', run: TG_COMMANDS.help.run };
@@ -1406,7 +1408,9 @@ const TG_ACTIONS = {
   keep: function (w) { return 'Nothing changed. ' + bottleLine_(w, true) + ' is still in the cellar.'; },
   drinkok: function (w) {
     const res = withLock_(function () { return drinkWine_(w.id, {}); });
-    return '🍷 Opened ' + bottleLine_(w, true) + '\n' + (res.left ? res.left + ' left' : 'That was the last one') + '. Add a rating on the website.';
+    // The bottle is opened whatever happens next: a failed question mustn't hide that.
+    try { askRating_(res.consumedIds[0], w); } catch (err) { Logger.log('Rating question failed: ' + botError_(err)); }
+    return '🍷 Opened ' + bottleLine_(w, true) + '\n' + (res.left ? res.left + ' left' : 'That was the last one') + '.';
   },
   coll: function (w) {
     if (w.status !== STATUS.order) return bottleLine_(w, true) + ' is already in the cellar.';
@@ -1433,96 +1437,126 @@ function handleTelegram_(update) {
   if (guest && !telegramGuests_().some(function (g) { return String(g.id) === chatId; })) {
     return update.message ? tryJoin_(msg, chatId) : false;  // strangers get no answer unless they join
   }
-  return answerTelegram_(update, msg, chatId, guest, props);
+  return answerTelegram_(update, msg, chatId, guest);
 }
 
-function answerTelegram_(update, msg, chatId, guest, props) {
-  const cb = update.callback_query;
+// One update from a chat the bot answers: a button tap, a photo, or text (a reply to a draft, a
+// command or a search). `who` is the asker, passed to every handler: their chat, whether they're a
+// guest, and edit(text, buttons), which replaces the message that was tapped.
+function answerTelegram_(update, msg, chatId, guest) {
+  if (!firstTime_(update.update_id)) return false;
+  const who = {
+    chatId: chatId, guest: guest, msgId: msg.message_id,
+    edit: function (text, buttons) { editMessage_(chatId, msg.message_id, text, buttons); },
+  };
+  if (update.callback_query) answerTap_(update.callback_query, who);
+  else if ((msg.photo && msg.photo.length) || (msg.document && /^image\//.test(msg.document.mime_type || ''))) answerPhoto_(msg, who);
+  else answerText_(msg, who);
+  return true;
+}
 
-  // Each update is handled once only. Relayed updates can arrive out of order (two quick taps),
-  // so this remembers the ids it has seen rather than just the newest.
-  const fresh = withLock_(function () {
+// Each update is handled once only. Relayed updates can arrive out of order (two quick taps),
+// so this remembers the ids it has seen rather than just the newest.
+function firstTime_(updateId) {
+  return withLock_(function () {
     const seen = readJson_(PROP.seen, []);
-    if (seen.indexOf(update.update_id) >= 0) return false;
-    seen.push(update.update_id);
+    if (seen.indexOf(updateId) >= 0) return false;
+    seen.push(updateId);
     writeJson_(PROP.seen, seen.slice(-200));
     return true;
   });
-  if (!fresh) return false;
+}
 
-  if (cb) {
-    // Acknowledge first: if this fails (e.g. a stale tap), the buttons must still be replaced below,
-    // or a second tap could drink another bottle.
-    try { telegramApi_('answerCallbackQuery', { callback_query_id: cb.id }); } catch (err) { Logger.log(String(err.message)); }
-    // Remove, from the join alert ("unguest:<id>") or the /guests list ("unguest:<id>:list",
-    // which redraws the list with who's left).
-    const un = /^unguest:(-?\d+)(:list)?$/.exec(cb.data || '');
-    if (un) {
-      let view = { text: 'Only the owner can remove guests.' };
-      if (!guest) {
-        let gone = null;
-        editGuests_(function (guests) {
-          return guests.filter(function (g) { if (String(g.id) !== un[1]) return true; gone = g; return false; });
-        });
-        const note = gone ? 'Removed ' + escH_(gone.name) + '. They can no longer use the bot.' : 'They were already removed.';
-        view = un[2] ? guestsView_(note) : { text: note };
-      }
-      editMessage_(chatId, msg.message_id, view.text, view.buttons);
-      return true;
-    }
-    const sug = /^sug:(watch|no):(\w+)$/.exec(cb.data || '');
-    if (sug) {
-      editMessage_(chatId, msg.message_id, guest ? 'Only the owner can do that.' : suggestionTap_(sug[1], sug[2]));
-      return true;
-    }
-    const lbl = /^lbl:(\w+):(\w+)$/.exec(cb.data || '');
-    if (lbl && DRAFT_ACTIONS[lbl[1]]) {
-      labelTap_(lbl[1], lbl[2], msg, chatId, guest);
-      return true;
-    }
-    let out;
-    try {
-      const m = /^(\w+):(\w+)$/.exec(cb.data || '');
-      if (guest) throw new Error('Only the owner can change the cellar.');
-      if (!m || !TG_ACTIONS[m[1]]) throw new Error('That button has expired.');
-      const found = findIn_(table_('Cellar'), m[2]);
-      if (!found) throw new Error('That bottle is no longer in the cellar.');
-      out = TG_ACTIONS[m[1]](found.rec);
-    } catch (err) {
-      out = '⚠️ ' + escH_(botError_(err));
-    }
-    editMessage_(chatId, msg.message_id, out.text || out, out.buttons);
-    return true;
-  }
+// Whether `table` has its own entry `key` (not a built-in like "constructor").
+function has_(table, key) { return Object.prototype.hasOwnProperty.call(table, key); }
 
-  // A label photo starts a draft bottle; a reply to a draft changes it.
-  if ((msg.photo && msg.photo.length) || (msg.document && /^image\//.test(msg.document.mime_type || ''))) {
-    if (!msg.photo) telegramSend_('Send it as a photo rather than a file, and I\'ll read the label.', null, chatId);
-    else if (guest) suggestWine_({ fileId: pickPhoto_(msg.photo).file_id, hint: trim_(msg.caption || '').slice(0, SUGGEST.maxText) }, chatId);
-    else labelFromPhoto_(msg, chatId);
-    return true;
+// Button taps, by the shape of their callback data, tried in order. The last one takes everything
+// else: the bottle buttons (TG_ACTIONS, e.g. "drink:<id>"). A new kind of tap gets a row here.
+const TAPS = [
+  // Remove, from the join alert ("unguest:<id>") or the /guests list ("unguest:<id>:list", which
+  // redraws the list with who's left).
+  { match: /^unguest:(-?\d+)(:list)?$/, run: function (m, who) {
+    if (who.guest) return who.edit('Only the owner can remove guests.');
+    let gone = null;
+    editGuests_(function (guests) {
+      return guests.filter(function (g) { if (String(g.id) !== m[1]) return true; gone = g; return false; });
+    });
+    const note = gone ? 'Removed ' + escH_(gone.name) + '. They can no longer use the bot.' : 'They were already removed.';
+    const view = m[2] ? guestsView_(note) : { text: note };
+    who.edit(view.text, view.buttons);
+  } },
+  // 👀 Watch / ❌ Ignore on a guest's suggestion.
+  { match: /^sug:(watch|no):(\w+)$/, run: function (m, who) {
+    who.edit(who.guest ? 'Only the owner can do that.' : suggestionTap_(m[1], m[2]));
+  } },
+  // A draft's buttons ("lbl:<action>:<draft id>").
+  { match: /^lbl:(\w+):(\w+)$/, when: function (m) { return has_(DRAFT_ACTIONS, m[1]); }, run: function (m, who) {
+    labelTap_(m[1], m[2], who);
+  } },
+  { match: /^/, run: function (m, who, data) { bottleTap_(data, who); } },
+];
+
+function answerTap_(cb, who) {
+  // Acknowledge first: if this fails (e.g. a stale tap), the buttons must still be replaced below,
+  // or a second tap could drink another bottle.
+  try { telegramApi_('answerCallbackQuery', { callback_query_id: cb.id }); } catch (err) { Logger.log(String(err.message)); }
+  const data = cb.data || '';
+  for (let i = 0; i < TAPS.length; i++) {
+    const m = TAPS[i].match.exec(data);
+    if (m && (!TAPS[i].when || TAPS[i].when(m))) return TAPS[i].run(m, who, data);
   }
+}
+
+// A bottle's button ("<action>:<bottle id>", TG_ACTIONS). Owner only.
+function bottleTap_(data, who) {
+  let out;
+  try {
+    const m = /^(\w+):(\w+)$/.exec(data);
+    if (who.guest) throw new Error('Only the owner can change the cellar.');
+    if (!m || !has_(TG_ACTIONS, m[1])) throw new Error('That button has expired.');
+    const found = findIn_(table_('Cellar'), m[2]);
+    if (!found) throw new Error('That bottle is no longer in the cellar.');
+    out = TG_ACTIONS[m[1]](found.rec);
+  } catch (err) {
+    out = '⚠️ ' + escH_(botError_(err));
+  }
+  who.edit(out.text || out, out.buttons);
+}
+
+// A label photo: your own starts a draft bottle; a guest's is a suggestion.
+function answerPhoto_(msg, who) {
+  if (!msg.photo) return telegramSend_('Send it as a photo rather than a file, and I\'ll read the label.', null, who.chatId);
+  if (who.guest) return suggestWine_({ fileId: pickPhoto_(msg.photo).file_id, hint: trim_(msg.caption || '').slice(0, SUGGEST.maxText) }, who.chatId);
+  labelFromPhoto_(msg, who.chatId);
+}
+
+// Text: a rating for a bottle you just opened, a change to one of your drafts (a reply to it, or a
+// window, date or "field: value" sent just after), otherwise a command, otherwise a search.
+function answerText_(msg, who) {
   const text = String(msg.text || '').trim();
-  const draft = guest || !msg.text ? null : msg.reply_to_message ? draftForMessage_(msg.reply_to_message.message_id)
+  // A reply to the rating question is always an answer. Otherwise text that starts with a rating is
+  // one, unless words after the number make it a date ("5 dec", "8 may 3pm") and a draft is waiting
+  // for one: then the draft gets it. A bare number ("9/10", "8.5", "7") is always a rating.
+  const asked = who.guest || !msg.text ? null : ratingAsked_(msg.reply_to_message);
+  const rating = asked ? ratingReply_(text) : null;
+  const dateForDraft = rating && rating.note && !msg.reply_to_message && dueWithTime_(text, today_()) && recentDraft_();
+  if (asked && (msg.reply_to_message || (rating && !dateForDraft))) return rateFromReply_(asked, rating, who.chatId);
+  const draft = who.guest || !msg.text ? null : msg.reply_to_message ? draftForMessage_(msg.reply_to_message.message_id)
     : looksLikeFix_(text) ? recentDraft_() : null;
-  if (draft) {
-    fixFromReply_(draft, text, chatId);
-    return true;
-  }
+  if (draft) return fixFromReply_(draft, text, who.chatId);
 
-  const m = /^\/(\w+)(?:@\w+)?\s*([\s\S]*)$/.exec(String(msg.text || '').trim());
+  const m = /^\/(\w+)(?:@\w+)?\s*([\s\S]*)$/.exec(text);
   const name = m ? m[1].toLowerCase() : 'search';
-  const arg = m ? m[2].trim() : String(msg.text || '').trim();
-  const cmd = TG_COMMANDS[name];
+  const arg = m ? m[2].trim() : text;
+  const cmd = has_(TG_COMMANDS, name) ? TG_COMMANDS[name] : null;
   try {
     if (!cmd) throw new Error('I don\'t know /' + name + '. Try /help.');
-    if (guest && cmd.owner) throw new Error('Only the owner can use /' + name + '.');
-    const reply = cmd.run(arg, cellarRecs_(guest), guest, chatId);
-    if (reply) telegramSendLong_(reply.text, reply.buttons, chatId);  // /add sends its own messages
+    if (who.guest && cmd.owner) throw new Error('Only the owner can use /' + name + '.');
+    const reply = cmd.run(arg, cellarRecs_(who.guest), who.guest, who.chatId);
+    if (reply) telegramSendLong_(reply.text, reply.buttons, who.chatId);  // /add sends its own messages
   } catch (err) {
-    telegramSend_('⚠️ ' + escH_(botError_(err)), null, chatId);
+    telegramSend_('⚠️ ' + escH_(botError_(err)), null, who.chatId);
   }
-  return true;
 }
 
 // Buttons for the bottles matching `q`, so you tap the one you mean.
@@ -1648,19 +1682,39 @@ function readiness_(recs) {
   return r;
 }
 
-// The most common values of `field`, by bottles: [{ name, bottles, pct }], at most `limit` (6).
+// The most common values of `field`, by bottles: [{ name, bottles, pct, colour }], at most `limit`
+// (6). `colour` is what most of those bottles are (Chardonnay → White), so the page can colour a
+// grape's or region's bar like its wine; '' if none of them has a colour.
 function breakdown_(recs, field, limit) {
   const counts = {};
+  const colours = {};
   let total = 0;
   recs.forEach(function (w) {
     const n = w.bottles || 1;
     total += n;
     const val = trim_(w[field] || '');
-    if (val) counts[val] = (counts[val] || 0) + n;
+    if (!val) return;
+    counts[val] = (counts[val] || 0) + n;
+    tally_(colours, val, w.colour, n);
   });
   return Object.keys(counts).sort(function (a, b) {
     return counts[b] - counts[a] || a.localeCompare(b);
-  }).slice(0, limit || 6).map(function (k) { return { name: k, bottles: counts[k], pct: Math.round((counts[k] / total) * 100) }; });
+  }).slice(0, limit || 6).map(function (k) {
+    return { name: k, bottles: counts[k], pct: Math.round((counts[k] / total) * 100), colour: mostOf_(colours[k]) };
+  });
+}
+
+// Counts `n` of `colour` under `key` in `into` ({ key: { colour: n } }).
+function tally_(into, key, colour, n) {
+  const c = trim_(colour || '');
+  if (!c) return;
+  if (!into[key]) into[key] = {};
+  into[key][c] = (into[key][c] || 0) + n;
+}
+
+// The most counted name in { name: n } ('' for none; the first alphabetically on a tie).
+function mostOf_(counts) {
+  return Object.keys(counts || {}).sort(function (a, b) { return counts[b] - counts[a] || a.localeCompare(b); })[0] || '';
 }
 
 // Rating figures over the rated bottles in `recs`, or null if none: { count, mean, median, modes,
@@ -1673,16 +1727,18 @@ function ratingFigures_(recs) {
   const st = numStats_(rated.map(function (w) { return { v: Number(w.rating), n: 1, w: w }; }));
   const avgBy = function (field) {
     const groups = {};
+    const colours = {};
     rated.forEach(function (w) {
       const k = trim_(w[field] || '');
       if (!k) return;
       if (!groups[k]) groups[k] = { sum: 0, n: 0 };
       groups[k].sum += Number(w.rating);
       groups[k].n += 1;
+      tally_(colours, k, w.colour, 1);
     });
     return Object.keys(groups).sort(function (a, b) {
       return (groups[b].sum / groups[b].n) - (groups[a].sum / groups[a].n) || a.localeCompare(b);
-    }).slice(0, 5).map(function (k) { return { name: k, avg: groups[k].sum / groups[k].n, count: groups[k].n }; });
+    }).slice(0, 5).map(function (k) { return { name: k, avg: groups[k].sum / groups[k].n, count: groups[k].n, colour: mostOf_(colours[k]) }; });
   };
   return {
     count: rated.length, mean: st.mean, median: st.median, modes: st.modes,
@@ -1933,6 +1989,44 @@ function startDraft_(d, chatId, status) {
 
 function isOrder_(d) { return d.status === STATUS.order; }
 
+// The three kinds of draft, and everything that differs between their cards, in one place.
+// /watch makes a watch draft, and it stays one whatever its status; otherwise a draft is an order
+// once its status is On order (/order, or "status On order" in a reply), and for the cellar if not.
+//   tag        the line under the wine's name ('' for none)
+//   window     whether the Window row shows; a string is added after the window
+//   orderRows  whether Arrival, Due and Time show (and the order rows in ✏️ Fix)
+//   where      whether Where (the shop) always shows; otherwise only once it's set
+//   hint(d)    what to do next, at the bottom of the card
+//   buttons(btn, retry, d)  the card's buttons, as rows
+//   added      how ✅ Add says where it went
+const FIX_HINT = 'Tap ✅ to add it. To change something, reply with it, e.g. <i>2028-2040</i> or <i>price 150</i>, or tap ✏️ Fix.';
+const DRAFT_KINDS = {
+  cellar: {
+    tag: '', window: true, orderRows: false, where: false, added: ' to the cellar.',
+    hint: function () { return FIX_HINT; },
+    // A photo or /add: you may only want to watch it.
+    buttons: function (btn, retry) {
+      return [[btn('ok', '✅ Add'), btn('fix', '✏️ Fix')], [btn('watch', '👀 Watch instead')], [retry, btn('no', '❌ Cancel')]];
+    },
+  },
+  order: {
+    tag: '📦 <u>On order</u>', window: ' <i>(shows once it arrives)</i>', orderRows: true, where: false, added: ' as on order.',
+    // Until it's known whether it's collected or delivered, the card asks.
+    hint: function (d) { return d.arrival ? FIX_HINT : 'Collecting it or having it delivered? Tap 📦 or 🚚. Or tap ✅ to add it as it is.'; },
+    buttons: function (btn, retry, d) {
+      const rows = [[btn('ok', '✅ Add'), btn('fix', '✏️ Fix')], [retry, btn('no', '❌ Cancel')]];
+      if (!d.arrival) rows.splice(1, 0, [btn('collect', '📦 Collect'), btn('deliver', '🚚 Delivery')]);
+      return rows;
+    },
+  },
+  watch: {
+    tag: '👀 <u>For your watchlist</u>', window: false, orderRows: false, where: true, added: ' to the cellar.',
+    hint: function () { return 'Tap 👀 to watch it. To change something, reply with it, e.g. <i>price 150</i> or <i>where Wine Connection</i>, or tap ✏️ Fix.'; },
+    buttons: function (btn, retry) { return [[btn('watch', '👀 Watch'), btn('fix', '✏️ Fix')], [retry, btn('no', '❌ Cancel')]]; },
+  },
+};
+function draftKind_(d) { return d.watch ? DRAFT_KINDS.watch : isOrder_(d) ? DRAFT_KINDS.order : DRAFT_KINDS.cellar; }
+
 // Asks a question about the draft with Telegram's reply box open; the reply goes to fixFromReply_.
 function askDraft_(d, text, placeholder) {
   d.askId = messageId_(telegramApi_('sendMessage', { chat_id: d.chatId, parse_mode: 'HTML', text: text,
@@ -2161,18 +2255,20 @@ function dueText_(w) {
 }
 
 // The row ✏️ Fix sends: one "field: value" line per field, mapped to where the draft keeps it.
-// status, arrival and due are only sent for a bottle on order, and where (the shop) only for a
-// /watch draft or one that has it, but a reply can set them on any draft. A /watch draft has no window.
+// Which rows it has depends on the draft's kind (DRAFT_KINDS): status, arrival, due and time only
+// for an order, where (the shop) for a /watch draft or one that has it, and no window for /watch.
+// A reply can still set any field on any draft.
 const ROW_FIELDS = { producer: 'producer', wine: 'wine', cuvee: 'cuvee', vintage: 'vintage', colour: 'colour',
   grape: 'grape', region: 'region', window: 'window', notes: 'hint', price: 'price', where: 'where', status: 'status',
   arrival: 'arrival', due: 'collectBy', time: 'collectTime' };
 const ORDER_ROWS = ['status', 'arrival', 'due', 'time'];
 
 function draftRow_(d) {
+  const kind = draftKind_(d);
   return Object.keys(ROW_FIELDS).filter(function (k) {
-    if (ORDER_ROWS.indexOf(k) >= 0) return isOrder_(d);
-    if (k === 'where') return d.watch || !!d.where;
-    return !(k === 'window' && d.watch);
+    if (ORDER_ROWS.indexOf(k) >= 0) return kind.orderRows;
+    if (k === 'where') return kind.where || !!d.where;
+    return !(k === 'window' && !kind.window);
   }).map(function (k) { const v = d[ROW_FIELDS[k]]; return k + ': ' + (v === null || v === undefined ? '' : v); }).join('\n');
 }
 
@@ -2466,38 +2562,28 @@ function draftView_(d) {
       buttons: [[retry, btn('no', '❌ Cancel')]] };
   }
   // Every field, named as you'd type it to change it ("region rhône"); empty ones are left blank.
-  const order = isOrder_(d);
-  const watch = !!d.watch;  // a /watch draft: no window, and 👀 Watch instead of ✅ Add
+  // What differs between cellar, order and watch drafts comes from DRAFT_KINDS.
+  const kind = draftKind_(d);
   const blank = function (v) { return v === null || v === undefined || v === ''; };
   const field = function (icon, name, v) { return icon + ' ' + name + ': ' + (blank(v) ? '' : v); };
   const lines = ['🍷 <b>' + escH_(d.vintage || 'NV') + '</b> ' + escH_(d.producer) + ' · <i>' + escH_(wineField_(d)) + '</i>'];
-  if (order) lines.push('📦 <u>On order</u>');
-  if (watch) lines.push('👀 <u>For your watchlist</u>');
+  if (kind.tag) lines.push(kind.tag);
   lines.push('',
     field('🎨', 'Colour', escH_(d.colour || '')),
     field('🍇', 'Grape', escH_(d.grape || '')),
     field('🗺️', 'Region', escH_(d.region || '')));
-  if (!watch) lines.push(field('🗓️', 'Window', d.window ? escH_(d.window) + (order ? ' <i>(shows once it arrives)</i>' : '') : ''));
+  if (kind.window) lines.push(field('🗓️', 'Window', d.window ? escH_(d.window) + (typeof kind.window === 'string' ? kind.window : '') : ''));
   lines.push(field('💰', 'Price', blank(d.price) ? '' : escH_(lookups_().settings.currency) + money_(d.price)));
-  if (watch || d.where) lines.push(field('📍', 'Where', escH_(d.where || '')));
+  if (kind.where || d.where) lines.push(field('📍', 'Where', escH_(d.where || '')));
   lines.push(field('📝', 'Notes', escH_(d.hint || '')));
-  if (order) {
+  if (kind.orderRows) {
     lines.push(
       field(d.arrival === 'Delivery' ? '🚚' : '📦', 'Arrival', escH_(d.arrival || '')),
       field('📅', 'Due', d.collectBy ? niceDate_(d.collectBy) : ''),
       field('🕒', 'Time', escH_(d.collectTime || '')));
   }
-  if (watch) {
-    lines.push('', 'Tap 👀 to watch it. To change something, reply with it, e.g. <i>price 150</i> or <i>where Wine Connection</i>, or tap ✏️ Fix.');
-    return { text: lines.join('\n'), buttons: [[btn('watch', '👀 Watch'), btn('fix', '✏️ Fix')], [retry, btn('no', '❌ Cancel')]] };
-  }
-  const howArrives = order && !d.arrival;  // an order still missing collect or delivery
-  lines.push('', howArrives ? 'Collecting it or having it delivered? Tap 📦 or 🚚. Or tap ✅ to add it as it is.'
-    : 'Tap ✅ to add it. To change something, reply with it, e.g. <i>2028-2040</i> or <i>price 150</i>, or tap ✏️ Fix.');
-  const buttons = [[btn('ok', '✅ Add'), btn('fix', '✏️ Fix')], [retry, btn('no', '❌ Cancel')]];
-  if (howArrives) buttons.splice(1, 0, [btn('collect', '📦 Collect'), btn('deliver', '🚚 Delivery')]);
-  else if (!order) buttons.splice(1, 0, [btn('watch', '👀 Watch instead')]);  // a photo or /add: you may only want to watch it
-  return { text: lines.join('\n'), buttons: buttons };
+  lines.push('', kind.hint(d));
+  return { text: lines.join('\n'), buttons: kind.buttons(btn, retry, d) };
 }
 
 function draftWine_(d) {
@@ -2513,7 +2599,7 @@ const DRAFT_ACTIONS = {
     const res = withLock_(function () { return createWine_(draftWine_(d)); });
     dropDraft_(d.id);
     const line = bottleLine_({ vintage: d.vintage, producer: d.producer, wine: wineField_(d) }, true);
-    edit(res.merged ? '➕ ' + line + ' now ×' + res.bottles : '✅ Added ' + line + (isOrder_(d) ? ' as on order.' : ' to the cellar.'));
+    edit(res.merged ? '➕ ' + line + ' now ×' + res.bottles : '✅ Added ' + line + draftKind_(d).added);
   },
   watch: function (d, edit) {
     const w = draftWine_(d);
@@ -2638,15 +2724,15 @@ function arrivalTap_(how) {
   };
 }
 
-// A tap on a draft's button. `msg` is the draft message, which each answer replaces.
-function labelTap_(act, id, msg, chatId, guest) {
-  const edit = function (text, buttons) { editMessage_(chatId, msg.message_id, text, buttons); };
-  const d = guest ? null : drafts_()[id];
+// A tap on a draft's button. The tapped message is the draft, which each answer replaces (who.edit).
+function labelTap_(act, id, who) {
+  const edit = who.edit;
+  const d = who.guest ? null : drafts_()[id];
   try {
-    if (guest) throw new Error('Only the owner can change the cellar.');
+    if (who.guest) throw new Error('Only the owner can change the cellar.');
     if (!d) throw new Error('That draft has expired. Send the photo again.');
-    d.chatId = chatId;
-    d.msgId = msg.message_id;
+    d.chatId = who.chatId;
+    d.msgId = who.msgId;
     DRAFT_ACTIONS[act](d, edit);
   } catch (err) {
     const view = d ? draftView_(d) : null;
@@ -2704,6 +2790,67 @@ function recentDraft_() {
   return Object.keys(all).map(function (k) { return all[k]; })
     .filter(function (d) { return String(d.saved) >= since && !d.problem; })
     .sort(function (a, b) { return String(b.saved).localeCompare(String(a.saved)); })[0] || null;
+}
+
+/* ---------- Rating a bottle you opened (after 🍷 Yes, opened) ---------- */
+//
+// The bot asks for a rating with the reply box open. A reply to that question, or a message that
+// starts with a rating within RATING.minutes, saves it on the Consumed row: "8.5 lovely, still
+// tight", "9/10" or just "7". A note goes first, above any notes the bottle already had (often its
+// cellar notes, copied when it was opened), so nothing you can't see in Telegram is lost; with no
+// note they stay as they were.
+// No Claude call. Skipping is fine: the question is simply forgotten. Owner only.
+const RATING = { maxKept: 10, minutes: 30 };
+
+function askRating_(consumedId, w) {
+  const chatId = PropertiesService.getScriptProperties().getProperty(PROP.tgChat);
+  const msgId = messageId_(telegramApi_('sendMessage', { chat_id: chatId, parse_mode: 'HTML',
+    text: '⭐ How was it? Reply with a rating out of 10, and a note if you like, e.g. <i>8.5 lovely, still tight</i>. Or skip it.',
+    reply_markup: { force_reply: true, input_field_placeholder: 'e.g. 8.5 lovely, still tight' } }));
+  editNewest_(PROP.ratings, RATING.maxKept, function (all) {
+    all[consumedId] = { id: consumedId, msgId: msgId, line: bottleLine_(w, true), saved: timestamp_() };
+  });
+}
+
+// The rating question this message answers: the one it replies to, or (not a reply) the newest
+// asked in the last RATING.minutes. null if none.
+function ratingAsked_(replyTo) {
+  const all = readJson_(PROP.ratings, {});
+  const list = Object.keys(all).map(function (k) { return all[k]; });
+  if (replyTo) return list.filter(function (r) { return r.msgId && r.msgId === replyTo.message_id; })[0] || null;
+  const since = new Date(Date.now() - RATING.minutes * 60000).toISOString();
+  // Newest first; two asked in the same millisecond are told apart by Telegram's message ids, which only grow.
+  return list.filter(function (r) { return String(r.saved) >= since; })
+    .sort(function (a, b) { return String(b.saved).localeCompare(String(a.saved)) || (b.msgId || 0) - (a.msgId || 0); })[0] || null;
+}
+
+// "8.5 lovely, still tight" → { rating: 8.5, note: 'lovely, still tight' }; "9/10", "7", "8,5" too.
+// null unless the text starts with a number from 0 to 10 standing on its own ("2019 …" isn't one).
+function ratingReply_(text) {
+  const m = /^(\d{1,2}(?:[.,]\d+)?)(?=$|[\s\/,:;-])\s*(?:\/\s*10\b)?\s*[,:;-]?\s*([\s\S]*)$/.exec(trim_(text));
+  if (!m) return null;
+  const n = Number(m[1].replace(',', '.'));
+  return n >= 0 && n <= 10 ? { rating: n, note: trim_(m[2]) } : null;
+}
+
+function rateFromReply_(asked, rating, chatId) {
+  if (!rating) return telegramSend_('⚠️ Start with a rating from 0 to 10, e.g. <i>8.5 lovely, still tight</i>.', null, chatId);
+  try {
+    withLock_(function () {
+      const change = { rating: rating.rating };
+      if (rating.note) {
+        const found = findIn_(table_('Consumed'), asked.id);
+        const had = found && found.rec.notes && found.rec.notes !== rating.note ? found.rec.notes : '';
+        change.notes = [rating.note, had].filter(Boolean).join('\n').slice(0, 1000);
+      }
+      return updateWine_(asked.id, change);
+    });
+  } catch (err) {
+    return telegramSend_('⚠️ ' + escH_(botError_(err)), null, chatId);
+  }
+  editNewest_(PROP.ratings, RATING.maxKept, function (all) { delete all[asked.id]; });
+  telegramSend_('⭐ ' + asked.line + ' · <b>' + escH_(rating.rating) + '/10</b>' +
+    (rating.note ? '\n<i>' + escH_(rating.note) + '</i>' : '') + '\nSaved. You can change it on the website.', null, chatId);
 }
 
 /* ---------- Talking to Telegram ---------- */
