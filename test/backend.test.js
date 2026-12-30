@@ -2321,3 +2321,11 @@ test('a save is never based on tabs fetched together, only on the spreadsheet re
   assert.equal(res.cellar.find(w => w.id === jadot.id).bottles, 2);
   assert.ok(tab('Cellar').rows.some(r => r.includes('Jadot') && r.includes('2')));
 });
+
+test('the README documents every bot command', () => {
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+  const table = CODE.slice(CODE.indexOf('const TG_COMMANDS = {'), CODE.indexOf('\n};', CODE.indexOf('const TG_COMMANDS = {')));
+  const names = [...table.matchAll(/^  ([a-z0-9]+): \{/gm)].map(m => m[1]);
+  assert.ok(names.length > 15);
+  for (const n of names) assert.match(readme, new RegExp('`/' + n + '\\b'), `/${n}`);
+});

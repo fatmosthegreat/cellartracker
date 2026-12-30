@@ -110,7 +110,11 @@ I look after the cellar from the page itself, or by messaging a Telegram bot.
 <br>
 
 - **✨ Fill in with AI:** spelling mistakes are fine. It finds the producer, wine, vintage, colour, grape and region without wiping anything already typed, and nothing is saved until I've checked it.
-- **Undo:** quick changes like +1 bottle can be undone, and a half-filled form asks before it closes.
+- **Adding a wine that's already there:** its count goes up instead of listing it twice.
+- **Opened one:** records the date, how many, a rating and tasting notes, and moves the bottle to Consumed.
+- **Pinning:** up to 5 bottles can be pinned to the top of the timeline.
+- **Undo:** +1 bottle and marking an order as arrived can be undone, and a half-filled form asks before it closes.
+- **Lists:** colours, grapes, regions, storage places and the currency come from the Google Sheet, so they can change without touching the code.
 - **Watchlist:** wines are added from Telegram. *Bought it* opens the form already filled in and takes the wine off the list. *Remove* just takes it off.
 - **What friends see:** prices, where a bottle is, order details, cellar notes and tasting notes can each be hidden, and the Watchlist can be shown. Single bottles can be hidden too.
   - Hidden details are never sent to anyone who isn't logged in. A hidden price shows as \*\*.
@@ -120,32 +124,63 @@ I look after the cellar from the page itself, or by messaging a Telegram bot.
 </details>
 
 <details>
-<summary><b>More on the Telegram bot</b></summary>
+<summary><b>Every Telegram command</b></summary>
 <br>
 
-**Looking things up**
+**Looking things up** (me and guests)
 
 | Command | What it does |
 |---|---|
-| `/cellar` `/ready` `/closing` `/incoming` | Everything, what to drink now, windows closing soon, and orders on their way |
-| `/stats` | Counts, splits and ratings, the same figures as the page |
-| `/value burgundy` | What bottles cost: each wine, the total, the average and the priciest |
-| `/notes corked` | Search past tasting notes |
-| *any other text* | Search the cellar |
+| `/cellar` | Everything in the cellar and on order |
+| `/ready` | Bottles in their drinking window now |
+| `/closing` | Drinking windows ending this year or next |
+| `/incoming` | Bottles on order, with when they're due |
+| `romanee 2018` | Any message that isn't a command searches the cellar. `/search` does the same |
+| `/notes corked` | Search the tasting notes of opened bottles |
+| `/stats` | Counts, and splits by colour, grape and region |
+| `/stats collection` `/stats consumption` `/stats ratings` | One part in more detail. Add a word to narrow it, e.g. `/stats ratings burgundy` |
+| `/value` or `/value burgundy` | What bottles cost: each wine, the total, average, median, spread and the priciest |
+| `/value consumed` | The same for opened bottles only |
+| `/help` | Lists the commands |
 
-**Making changes**
+**Making changes** (only me)
 
 | Command | What it does |
 |---|---|
-| `/add 2019 rousseau gevrey / 150` | Add a bottle, with its price after the `/` |
-| `/order 2019 rousseau gevrey / 150` | Add a bottle on its way; the bot asks if it's collected or delivered, and when |
-| `/watch 2019 rousseau gevrey / 180 @ wine connection` | Keep an eye on a wine. `/watchlist` lists them, and a lower price updates it |
-| `/opened` `/arrived` `/add1` | Record a bottle opened or arrived, or one more of a wine |
+| 📷 *a photo of a label* | Add that bottle. A caption is kept as its notes |
+| `/add 2019 rousseau gevrey / 150` | Add a bottle by name, with the price after the `/`. Spelling mistakes are fine |
+| `/order 2019 rousseau gevrey / 150` | Add a bottle on its way. Tap 📦 Collect or 🚚 Delivery, then send when it's due |
+| `/watch 2019 rousseau gevrey / 180 @ wine connection` | Keep an eye on a wine, with the price and where it was seen. Seeing it cheaper updates the lowest price |
+| `/watchlist` or `/watchlist burgundy` | The wines being watched. Guests can use it when the Watchlist is shared |
+| `/opened jadot` | Pick a bottle, confirm, then rate it if I like |
+| `/arrived` | Move a bottle on order into the cellar |
+| `/add1 jadot` | Add one more of a wine that's already there |
+| `/guests` | Who can use the bot, with a button to remove each |
 
-- **Drafts:** every new bottle comes back as a draft to check first. Changes are typed plainly, such as `vintage 2019, price 150` or `2028-2040`.
-- **Ratings:** after opening a bottle, the bot asks how it was. A note goes above any the bottle already had.
-- **Reminders:** when a window opens, six months before one closes, and around the day an order is due.
-- **Guests:** friends with the join phrase can look things up, seeing only what the page shows visitors. They can suggest a wine with `/suggest` or a photo of its label, and I decide whether to watch it. `/guests` lists them and removes them.
+**Only for guests**
+
+| Command | What it does |
+|---|---|
+| `/suggest 2019 rousseau gevrey`, or 📷 *a photo of a label* | Suggest a wine. I get it with 👀 Watch and ❌ Ignore |
+
+</details>
+
+<details>
+<summary><b>How the bot works</b></summary>
+<br>
+
+- **Drafts:** a new bottle comes back as a draft, and nothing is saved until I tap a button.
+  - ✅ **Add** saves it, or adds to the count if the wine is already there. 👀 **Watch instead** puts it on the Watchlist.
+  - ✏️ **Fix** sends the details as text to edit. 🔁 **Retry** reads it again with a stronger AI. ❌ **Cancel** drops it.
+  - Changes can also just be typed: `2028-2040`, `price 150`, `due friday 3pm`, or several at once, `vintage 2019, price 150`.
+- **Ratings:** after a bottle is opened, the bot asks how it was. Reply `8.5 lovely, still tight`, `9/10` or just `7`, or skip it. A note goes above any the bottle already had.
+- **Reminders:** at most one message a day, only when something is due:
+  - a drinking window opens, or has about six months left
+  - an order is due tomorrow or today
+  - once a week, for orders that are overdue or have no date
+- **Guests:** friends join by sending the bot a phrase I give them.
+  - They see only what visitors to the page see: no hidden bottles, and no hidden prices or notes.
+  - They can't change anything, and each has a small daily and monthly allowance of AI look-ups.
 
 </details>
 
