@@ -2048,3 +2048,50 @@ test('stats route: the bot\'s figures as data, from only what the viewer may see
   assert.ok(!JSON.stringify(shown).includes('Coudray'));
   assert.equal(ok('stats').result.collection.inCellar, 4);
 });
+
+test('Watchlist on the website: owner-only routes; Bought it adds the bottle then takes it off; never in the snapshot', () => {
+  const { ok, friend, backend, byName } = freshCellar();
+  const watch = w => backend.withLock_(() => backend.watchWine_(w));
+  watch({ producer: 'Rousseau', wine: 'Gevrey-Chambertin', vintage: 2019, colour: 'Red', price: 180, where: 'Wine Connection', suggestedBy: '<b>Sam</b>' });
+  watch({ producer: 'Roulot', wine: 'Meursault', vintage: 2021, colour: 'White', price: 210 });
+
+  // Friends get nothing, and the Watchlist is never in anyone's snapshot.
+  for (const action of ['watchlist', 'bought', 'unwatch']) {
+    const res = friend(action, { id: 'x', wine: { producer: 'A', wine: 'B' } });
+    assert.equal(res.ok, false, action);
+    assert.equal(res.auth, false, action);
+  }
+  assert.ok(!JSON.stringify(friend('list')).includes('Rousseau'));
+  assert.ok(!JSON.stringify(ok('list')).includes('Rousseau'));
+
+  const list = ok('watchlist').result;
+  assert.deepEqual(list.map(w => w.producer), ['Roulot', 'Rousseau'], 'in the cellar\'s order: White before Red');
+  const rousseau = list.find(w => w.producer === 'Rousseau');
+  assert.equal(rousseau.where, 'Wine Connection');
+
+  // A Watchlist id isn't a bottle: the bottle routes can't edit or remove it.
+  assert.match(backend.handle_({ action: 'remove', key: 'test-passkey', id: rousseau.id }).error, /no longer exists/);
+  assert.equal(ok('watchlist').result.length, 2);
+
+  // Bought it, on order: in the cellar's On order list, off the Watchlist.
+  const res = ok('bought', { id: rousseau.id, wine: { producer: 'Rousseau', wine: 'Gevrey-Chambertin', vintage: 2019, colour: 'Red',
+    price: 175, status: 'On order', arrival: 'Delivery', bottles: 2 } });
+  assert.equal(res.result.added.merged, false);
+  assert.deepEqual(res.result.watchlist.map(w => w.producer), ['Roulot']);
+  const got = byName(res.cellar, 'Rousseau')[0];
+  assert.equal(got.status, 'On order');
+  assert.equal(got.bottles, 2);
+  assert.equal(got.price, 175);
+
+  // A bad bottle is refused and the wine stays on the Watchlist.
+  const roulot = res.result.watchlist[0];
+  const bad = backend.handle_({ action: 'bought', key: 'test-passkey', id: roulot.id, wine: { producer: '', wine: 'Meursault' } });
+  assert.equal(bad.ok, false);
+  assert.equal(ok('watchlist').result.length, 1);
+  assert.match(backend.handle_({ action: 'bought', key: 'test-passkey', id: 'gone', wine: { producer: 'A', wine: 'B' } }).error, /no longer on your Watchlist/);
+
+  // Remove takes it off and adds nothing.
+  const left = ok('unwatch', { id: roulot.id });
+  assert.deepEqual(left.result.watchlist, []);
+  assert.equal(byName(left.cellar, 'Roulot').length, 0);
+});

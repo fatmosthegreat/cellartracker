@@ -2,7 +2,7 @@
 // Run with: node --test   (needs Node 22+, which loads these ES modules without a build step)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { historyHTML, tastingHTML, listHTML, listedBottles, timelineHTML, toneOf, visibilityHTML, statsHTML, statsPageHTML, FALLBACK_LISTS } from "../js/views.js";
+import { historyHTML, tastingHTML, listHTML, listedBottles, timelineHTML, toneOf, visibilityHTML, statsHTML, statsPageHTML, watchlistHTML, FALLBACK_LISTS } from "../js/views.js";
 
 const NOW = new Date(2026, 10, 23);  // 23 Nov 2026
 const drunk = [
@@ -153,6 +153,15 @@ test("settings card: one checkbox per option from the server, ticked when friend
   assert.match(html, /<input type="checkbox" name="storage" checked>\s*<span>Where it is &lt;b&gt;<\/span>/, "shown, so ticked; labels escaped");
 });
 
+test("on the shelf: what the bottles in the cellar cost, leaving out bottles on order", () => {
+  const cellar = [
+    { id: "a", producer: "Jadot", wine: "Gevrey", status: "In cellar", price: 140, bottles: 2 },
+    { id: "b", producer: "Gros", wine: "Moulin-à-Vent", status: "On order", price: 54 },
+  ];
+  const t = text(statsHTML({ cellar, consumed: [], settings: { currency: "S$" } }));
+  assert.match(t, /2 in the cellar 1 on order 0 consumed S\$280 on the shelf/);
+});
+
 test("a price the server hid shows as **, everywhere; an empty one still shows as before", () => {
   const hidden = { id: "k", producer: "Duroche", wine: "Vosne", status: "In cellar" };
   const strip = ({ price, ...w }) => w;
@@ -257,4 +266,23 @@ test("stats page: draws the server's figures; no Value part when it isn't sent; 
   assert.match(mine, /Mean S\$168\.60 .*Range S\$88 – S\$313 .*Std dev \( ?σ ?\) S\$75\.88 Expensive \(\+1 ?σ ?\) S\$244\.48 Splurge \(\+2 ?σ ?\) S\$320\.36/);
   assert.match(mine, /Above \+1 ?σ 2020 Coudray-Bizot La Croix Rameau S\$313/);
   assert.match(statsPageHTML(null), /Working it out/);
+});
+
+test("watchlist card: each wine with its lowest price, where, when and who suggested it; searched like the bot; escaped", () => {
+  const rows = [
+    { id: "a", producer: "Roulot", wine: "Meursault", vintage: 2021, colour: "White", region: "Burgundy", price: 210 },
+    { id: "b", producer: "Rousseau", wine: "Gevrey-Chambertin", vintage: 2019, colour: "Red", price: 180.5, where: "Wine Connection",
+      seen: "2026-12-05", suggestedBy: "<b>Sam</b>", notes: "for the 2030s" },
+  ];
+  const all = text(watchlistHTML(rows, { currency: "S$" }));
+  assert.match(all, /Lowest S\$180\.50 at Wine Connection, 5 Dec 2026/);
+  assert.match(all, /Lowest S\$210 /);
+  assert.match(watchlistHTML(rows), /Suggested by &lt;b&gt;Sam&lt;\/b&gt;/);
+  assert.match(watchlistHTML(rows), /data-wl="bought" data-id="b"/);
+  assert.match(all, /for the 2030s/);
+  const gevrey = text(watchlistHTML(rows, { query: "gevrey 2019" }));
+  assert.match(gevrey, /Rousseau/);
+  assert.doesNotMatch(gevrey, /Roulot/);
+  assert.match(watchlistHTML(rows, { query: "<x>" }), /Nothing on your Watchlist matches “&lt;x&gt;”/);
+  assert.match(watchlistHTML([]), /Nothing on your Watchlist yet/);
 });

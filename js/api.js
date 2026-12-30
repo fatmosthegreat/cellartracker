@@ -21,7 +21,7 @@ const DEVICE = (() => {
 /**
  * Calls a backend action. Throws an Error with a readable message on failure;
  * `error.auth` is true when the passkey or login token was missing, wrong or expired.
- * @param {"list"|"login"|"create"|"update"|"remove"|"adjust"|"drink"|"arrived"|"identify"|"visibility"|"stats"} action
+ * @param {"list"|"login"|"create"|"update"|"remove"|"adjust"|"drink"|"arrived"|"identify"|"visibility"|"stats"|"watchlist"|"bought"|"unwatch"} action
  * @param {object} [payload]  e.g. { id, wine }, { id, drink } or { identify: { text, photo, strong } }
  * @param {{token: string}|{key: string}|null} [auth] the login token, or the passkey once to log in
  */

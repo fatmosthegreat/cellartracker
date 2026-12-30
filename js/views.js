@@ -42,16 +42,18 @@ export function titleHTML(name = config.cellarName) {
 const noPrice = w => !("price" in w);
 const bottles = list => list.reduce((n, w) => n + bottleCount(w), 0);
 
+// "On the shelf" is what the bottles in the cellar cost: bottles on order aren't on the shelf yet,
+// and are left out the same way as in the Value part of the stats card and /value.
 export function statsHTML(state) {
   const { cellar, consumed } = state;
-  const inCellar = bottles(cellar.filter(w => w.status === "In cellar"));
+  const shelf = cellar.filter(w => w.status === "In cellar");
   const onOrder = bottles(cellar.filter(w => w.status === "On order"));
-  const value = cellar.reduce((n, w) => n + (w.price || 0) * bottleCount(w), 0);
+  const value = shelf.reduce((n, w) => n + (w.price || 0) * bottleCount(w), 0);
   return [
-    `<span><b>${inCellar}</b> in the cellar</span>`,
+    `<span><b>${bottles(shelf)}</b> in the cellar</span>`,
     onOrder ? `<span><b>${onOrder}</b> on order</span>` : "",
     `<span><b>${consumed.length}</b> consumed</span>`,
-    `<span><b>${cellar.some(noPrice) ? "**" : esc(currencyOf(state)) + money(value)}</b> on the shelf</span>`,
+    `<span><b>${shelf.some(noPrice) ? "**" : esc(currencyOf(state)) + money(value)}</b> on the shelf</span>`,
   ].join("");
 }
 
@@ -382,4 +384,38 @@ export function statsPageHTML(f, { currency = "", lists = FALLBACK_LISTS } = {})
     </section>`);
   }
   return parts.join("");
+}
+
+/* ---------- Watchlist card (owner only) ---------- */
+// The rows Code.gs's owner-only `watchlist` route sends, already in the cellar's order. The search
+// is the same rule as everywhere else (matchesSearch, like the bot's /watchlist).
+
+export function watchlistHTML(rows, { currency = "", query = "", lists = FALLBACK_LISTS } = {}) {
+  if (!rows) return `<p class="empty">Opening your Watchlist…</p>`;
+  if (!rows.length) return `<p class="empty">Nothing on your Watchlist yet. Add wines with /watch in Telegram, or 👀 on a label draft.</p>`;
+  const q = query.trim();
+  const shown = q ? rows.filter(w => matchesSearch(w, q)) : rows;
+  if (!shown.length) return `<p class="empty">Nothing on your Watchlist matches “${esc(q)}”.</p>`;
+  return `<ol class="list wl-list">${shown.map(w => {
+    const id = esc(w.id);
+    const price = w.price !== null && w.price !== undefined && w.price !== "" ? `${esc(currency)}${money(w.price)}` : "";
+    const meta = [
+      [w.region, w.grape, w.colour].filter(Boolean).length
+        ? `<span><i class="swatch" data-tone="${toneOf(w.colour, lists)}"></i>${esc([w.region, w.grape, w.colour].filter(Boolean).join(" · "))}</span>` : "",
+      price || w.where ? `<span>Lowest ${[price, w.where ? esc(w.where) : ""].filter(Boolean).join(" at ")}${w.seen ? `, ${esc(formatDate(w.seen))}` : ""}</span>` : "",
+      w.suggestedBy ? `<span>Suggested by ${esc(w.suggestedBy)}</span>` : "",
+    ].filter(Boolean);
+    return `<li class="entry" data-id="${id}">
+      <div class="vin${w.vintage ? "" : " nv"}" data-tone="${toneOf(w.colour, lists)}">${w.vintage ? esc(w.vintage) : "NV"}</div>
+      <div class="body">
+        <div class="line"><span class="title"><span class="producer">${esc(w.producer)}</span> <span class="cuvee wname">${esc(w.wine)}</span></span></div>
+        ${meta.length ? `<div class="meta">${meta.join("")}</div>` : ""}
+        ${w.notes ? `<p class="notes">${esc(w.notes)}</p>` : ""}
+        <div class="wl-actions">
+          <button class="btn primary" type="button" data-wl="bought" data-id="${id}">Bought it</button>
+          <button class="btn danger" type="button" data-wl="remove" data-id="${id}">Remove</button>
+        </div>
+      </div>
+    </li>`;
+  }).join("")}</ol>`;
 }

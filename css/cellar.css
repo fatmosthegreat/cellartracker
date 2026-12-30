@@ -259,6 +259,12 @@ details[open] summary { margin-bottom: 12px; }
 .sp-facts dt { font-size: .7rem; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .sp-facts dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
 
+/* ---------- 👀 Watchlist card (owner only) ---------- */
+#watch-card .search { width: 100%; }
+#wl-title:focus { outline: none; }  /* focused on opening, so a phone's keyboard doesn't pop up for the search */
+.wl-list { margin: 0; }
+.wl-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
 /* ✨ Add a bottle opens on the AI panel under the title; the fields fold away below it until
    "Fill in yourself" or the AI fills them in (js/app.js). Editing opens straight on the fields. */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

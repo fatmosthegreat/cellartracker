@@ -52,6 +52,7 @@
     <span id="owner-state"></span>
     <span class="footer-links">
       <button class="linkbtn" id="print-link" type="button">Print the list</button>
+      <button class="linkbtn" id="watch-link" type="button" hidden>👀 Watchlist</button>
       <button class="linkbtn" id="settings-link" type="button" hidden>⚙️ Settings</button>
       <button class="linkbtn" id="owner-link" type="button">Owner login</button>
     </span>
@@ -229,6 +230,20 @@
   <div class="dlg">
     <h3 id="sp-title">Stats</h3>
     <div id="sp-body" aria-live="polite"></div>
+    <p class="form-error" role="alert"></p>
+    <div class="dlg-foot"><span class="spacer"></span>
+      <button type="button" class="btn primary" data-close>Close</button></div>
+  </div>
+</dialog>
+
+<!-- 👀 Watchlist (owner only): the wines from the bot's /watch, from Code.gs's owner-only `watchlist`
+     route. Never part of the page's snapshot, so friends never get it. Bought it opens the Add form. -->
+<dialog id="watch-card" aria-labelledby="wl-title">
+  <div class="dlg">
+    <h3 id="wl-title" tabindex="-1" autofocus>Watchlist</h3>
+    <p class="sub">Wines you're keeping an eye on, with the lowest price you've seen. Only you see this.</p>
+    <input class="search" id="wl-search" type="search" placeholder="Search your Watchlist" aria-label="Search your Watchlist">
+    <div id="wl-body" aria-live="polite"></div>
     <p class="form-error" role="alert"></p>
     <div class="dlg-foot"><span class="spacer"></span>
       <button type="button" class="btn primary" data-close>Close</button></div>

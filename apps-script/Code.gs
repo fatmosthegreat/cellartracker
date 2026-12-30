@@ -28,19 +28,21 @@ const API_VERSION = 1;
 
 // Change this whenever you change this file. status() compares it with the deployed web app's,
 // so you can tell when the web app is still running an older version.
-const BUILD = '2026-12-30.1';
+const BUILD = '2026-12-30.2';
 
 const SCHEMA = {
   Cellar: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'window', 'bottles', 'status',
     'storage', 'price', 'purchased', 'notes', 'hidden', 'created', 'updated', 'collectBy', 'arrival', 'region', 'collectTime', 'pinned'],
   Consumed: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'price', 'purchased',
     'consumedOn', 'rating', 'notes', 'hidden', 'created', 'updated', 'region'],
-  // Wines you're keeping an eye on (/watch). Owner-only: never sent to the page or to guests.
-  // price is the lowest seen, where is where, seen is when.
+  // Wines you're keeping an eye on (/watch). Owner-only: never in the page's snapshot or sent to guests;
+  // only the owner's watchlist, bought and unwatch routes return it. price is the lowest seen,
+  // where is where, seen is when.
   Watchlist: ['id', 'producer', 'wine', 'vintage', 'colour', 'grape', 'region', 'price', 'where', 'seen',
     'notes', 'created', 'updated', 'suggestedBy'],
 };
-// The tabs the website reads and changes. The Watchlist is only for the bot.
+// The tabs the website's bottle routes (update, remove…) read and change. The Watchlist isn't one:
+// only its own owner-only routes touch it, so a Watchlist id can't be edited or removed as a bottle.
 const BOTTLE_TABS = ['Cellar', 'Consumed'];
 
 // Script Properties. The first group you add by hand (Project Settings → Script properties) or the
@@ -190,6 +192,10 @@ const ROUTES = {
   arrived: { auth: true, write: true, run: function (req) { return arriveWine_(req.id); } },
   identify: { auth: true, run: function (req) { return identifyFromPage_(req.identify); } },
   visibility: { auth: true, write: true, run: function (req) { return setVisibility_(req.hide); } },
+  // The website's Watchlist card (owner only). Bought it adds the bottle, then takes it off the list.
+  watchlist: { auth: true, run: function () { return watchlistRecs_(); } },
+  bought: { auth: true, write: true, run: function (req) { return boughtWine_(req.id, req.wine); } },
+  unwatch: { auth: true, write: true, run: function (req) { return unwatchWine_(req.id); } },
   // The website's stats page. Anyone can ask; each viewer gets figures from only what they can see.
   stats: { auth: false, run: function (req, owner) { return statsFigures_(owner); } },
 };
@@ -2558,6 +2564,34 @@ function watchWine_(input) {
   if (lower) Object.assign(next, { price: rec.price, where: rec.where || null, seen: today_() });
   writeRow_(t, match.row, encode_(t, next, match.cells));
   return { rec: next, added: false, lower: lower, was: was };
+}
+
+// Every wine on the Watchlist, in the cellar's order. Owner only (the routes that call it need the login).
+function watchlistRecs_() {
+  return sortCellar_(readRows_(table_('Watchlist')).map(function (r) { return r.rec; }));
+}
+
+function watchRow_(id) {
+  const found = findIn_(table_('Watchlist'), id);
+  if (!found) throw new Error('That wine is no longer on your Watchlist. Refresh the page.');
+  return found;
+}
+
+// "Bought it" on the website: `wine` is the Add form, filled in from the Watchlist row and checked by
+// you. The bottle is added first and the row deleted after, so a failure part-way can't lose the wine.
+// Run under the lock (a write route). Returns { added, watchlist }.
+function boughtWine_(id, wine) {
+  const found = watchRow_(id);
+  const added = createWine_(wine);
+  deleteRow_(table_('Watchlist'), found.row, found.rec.id);
+  return { added: added, watchlist: watchlistRecs_() };
+}
+
+// Remove on the website's Watchlist card. Returns the list left.
+function unwatchWine_(id) {
+  const found = watchRow_(id);
+  deleteRow_(table_('Watchlist'), found.row, found.rec.id);
+  return { watchlist: watchlistRecs_() };
 }
 
 // "S$150 at Crush" (or just the price, or just the shop, or '').

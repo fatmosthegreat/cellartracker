@@ -12,6 +12,7 @@ It's set out like a restaurant wine list: what's in the cellar, what's on its wa
 - **When to open:** a timeline of drinking windows, with a line for today, kept short at up to 5 bottles. Chips pick which: *All* (every bottle, the ones pinned from Edit on top, with *Show more* past the first 5), *Opening* next year, *Closing* this year or next, and *Overdue*; those three only show when they have a bottle. Each bottle is marked *Drink now*, *Not ready* or *Past its window*.
 - **Search** by producer, wine, region, grape, colour or vintage. Every word you type must match, so "pinot 2018" finds the 2018 Pinot Noirs, and accents don't matter, so "romanee" finds "Romanée". Start with "notes" to search the tasting notes of opened bottles instead, e.g. "notes corked".
 - **Filters** for everything, In the cellar, On order and Consumed.
+- **Totals** at the top: bottles in the cellar, on order and consumed, and what the bottles on the shelf cost (bottles on order aren't counted until they arrive).
 - **Stats:** *More stats* under the totals opens the cellar in numbers.
   - **The cellar:** what's ready to drink, what to hold, and the split by colour, grape and region.
   - **Opened bottles:** what you've opened, by the same splits.
@@ -32,6 +33,10 @@ It's set out like a restaurant wine list: what's in the cellar, what's on its wa
 **For me, the owner**
 - **Editing:** add, edit, record opened bottles and mark orders as arrived from the page, after logging in with a passkey. Quick changes like +1 bottle can be undone from the message that confirms them, and a half-filled form asks before it's closed.
 - **✨ Fill in with AI:** Add a bottle opens on it, ready to type ("Fill in yourself" opens the form instead): type a rough name (spelling mistakes are fine) or take or choose a photo of the label (shown as a preview you can remove), and the form fills in the producer, wine, vintage, colour, grape and region it finds, without wiping anything you've typed, ready to check and save.
+- **👀 Watchlist:** the wines I'm keeping an eye on (added from the Telegram bot), each with the lowest price seen, where and when, my notes and which guest suggested it, with a search.
+  - **Bought it:** opens the Add form already filled in, to add the wine to the cellar or as on order, and takes it off the Watchlist.
+  - **Remove:** takes a wine off.
+  - **Private:** only I see it. It's never sent to anyone who isn't logged in.
 - **Hide from friends:** keep particular bottles out of the public list.
 - **⚙️ Settings:** choose what friends see: prices, where a bottle is, order details, cellar notes and tasting notes can each be hidden. Hidden details are never sent to anyone who isn't logged in; a hidden price shows as **. Prices are hidden to start with.
 - **Telegram bot:**

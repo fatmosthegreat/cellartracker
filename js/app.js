@@ -3,7 +3,7 @@
 import { config } from "./config.js";
 import { call, isDemo } from "./api.js";
 import { todayISO, bottleCount, esc } from "./format.js";
-import { titleHTML, statsHTML, timelineHTML, listHTML, listedBottles, tastingHTML, visibilityHTML, statsPageHTML, SECTIONS, FALLBACK_LISTS } from "./views.js";
+import { titleHTML, statsHTML, timelineHTML, listHTML, listedBottles, tastingHTML, visibilityHTML, statsPageHTML, watchlistHTML, SECTIONS, FALLBACK_LISTS } from "./views.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
 
@@ -30,6 +30,7 @@ const state = {
   graph: null,            // the graph chip picked (All, Opening…); null = All
   graphAll: false,        // "Show all" opened under All
   figures: null,          // the stats page's figures, until anything else comes back (never saved)
+  watchlist: null,        // the owner's Watchlist, from the watchlist route (never saved; cleared on log out)
 };
 // Show the last copy straight away; Apps Script takes a second or two to answer.
 const snapshot = isDemo ? null : saved.get(SNAPSHOT);
@@ -76,6 +77,7 @@ function logOut() {
   state.token = null;
   state.owner = false;
   state.figures = null;  // the owner's figures (value, hidden bottles) mustn't outlive the login
+  state.watchlist = null;
   saved.del(TOKEN);
   saved.del(SNAPSHOT);
   state.cellar = state.cellar.filter(w => !w.hidden);
@@ -101,6 +103,7 @@ function render() {
   document.body.classList.toggle("is-owner", state.owner);
   document.body.dataset.hidden = (state.settings.hidden || []).join(" ");
   $("#settings-link").hidden = !state.owner;
+  $("#watch-link").hidden = !state.owner;
   $("#owner-link").textContent = state.owner ? "Log out" : "Owner login";
   $("#owner-state").textContent = state.owner ? "Logged in. Bottles tagged Hidden are only visible to you." : "";
   document.querySelectorAll(".chip[data-filter]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.filter === state.filter)));
@@ -192,29 +195,33 @@ function fillFields(form, wine) {
 /* ---------- Add / edit ---------- */
 
 let editing = null;  // { wine, source } or null when adding
+let buying = null;   // the Watchlist row being added by "Bought it", or null
 
-function openEditor(found) {
+// `found` edits a bottle; with neither argument it adds one. `fromWatch` (a Watchlist row) adds that
+// wine, filled in from the row, and takes it off the Watchlist when saved.
+function openEditor(found, fromWatch = null) {
   editing = found;
+  buying = found ? null : fromWatch;
   const form = $("#ed-form");
   const source = found ? found.source : "cellar";
-  fillColours(found && found.wine.colour);
+  fillColours((found && found.wine.colour) || (fromWatch && fromWatch.colour));
   form.reset();
   $(".form-error", form).textContent = "";
   form.querySelectorAll("[data-for]").forEach(el => { el.hidden = el.dataset.for !== source; });
-  $("#ed-title").textContent = !found ? "Add a bottle" : source === "consumed" ? "Edit tasting" : "Edit bottle";
+  $("#ed-title").textContent = buying ? "Bought it" : !found ? "Add a bottle" : source === "consumed" ? "Edit tasting" : "Edit bottle";
   $("#ed-bottles-label").textContent = found ? "Bottles" : "How many";
   if (found) fillFields(form, found.wine);
-  else fillFields(form, { purchased: todayISO(), status: "In cellar", bottles: 1 });
+  else fillFields(form, { purchased: todayISO(), status: "In cellar", bottles: 1, ...(buying ? fromWatchlist(buying) : {}) });
   showOrderFields();
   form.querySelectorAll("[aria-invalid]").forEach(el => el.removeAttribute("aria-invalid"));
   const del = $("#ed-delete");
   del.hidden = !found;
   del.removeAttribute("data-armed");
   del.textContent = "Delete";
-  $("#ed-more").open = !!found;
-  // Adding opens on the ✨ panel with the fields folded away, every time. Editing, and demo mode
-  // (no AI key behind it), open straight on the fields.
-  const aiFirst = !found && !isDemo;
+  $("#ed-more").open = !!found || !!buying;
+  // Adding opens on the ✨ panel with the fields folded away, every time. Editing, Bought it (already
+  // filled in) and demo mode (no AI key behind it) open straight on the fields.
+  const aiFirst = !found && !buying && !isDemo;
   resetAi(aiFirst);
   $("#ed-manual").hidden = !aiFirst;
   showFields(!aiFirst);
@@ -222,6 +229,13 @@ function openEditor(found) {
   $("#editor").showModal();
   if (aiFirst) $("#ai-text").focus();
   else if (!found) $("#f-producer").focus();
+}
+
+// A Watchlist row as Add form fields. Its lowest price is only a starting point for what you paid.
+function fromWatchlist(w) {
+  const out = {};
+  for (const k of ["producer", "wine", "vintage", "colour", "grape", "region", "price", "notes"]) if (w[k] !== null && w[k] !== undefined) out[k] = w[k];
+  return out;
 }
 
 // Unfolds (or folds) the fields under "Fill in yourself". Save only shows with them, so a bottle
@@ -366,6 +380,15 @@ $("#ed-form").addEventListener("submit", e => {
 
   if (editing) {
     submitFrom($("#editor"), $("#ed-save"), () => run("update", { id: editing.wine.id, wine }), "Saved");
+  } else if (buying) {
+    // Added and taken off the Watchlist in one locked step (Code.gs boughtWine_).
+    const id = buying.id;
+    submitFrom($("#editor"), $("#ed-save"), async () => {
+      const res = await run("bought", { id, wine });
+      state.watchlist = res.result.watchlist;
+      return res;
+    }, res => (res.result.added.merged ? `You already had this one. Now ${res.result.added.bottles} bottles.`
+      : wine.status === "On order" ? "Added as on order." : "Added to the cellar.") + " Taken off your Watchlist.");
   } else {
     submitFrom($("#editor"), $("#ed-save"), () => run("create", { wine }), res =>
       res.result.merged ? `You already had this one. Now ${res.result.bottles} bottles.` : "Added to the cellar");
@@ -501,6 +524,65 @@ $("#stats-link").addEventListener("click", async () => {
     $("#sp-body").innerHTML = "";
     $(".form-error", card).textContent = /^Unknown action/.test(err.message)
       ? "The Apps Script is older than this page. Redeploy it (New version) and try again." : err.message;
+  }
+});
+
+/* ---------- 👀 Watchlist (owner only) ---------- */
+
+function drawWatchlist() {
+  $("#wl-body").innerHTML = watchlistHTML(state.watchlist,
+    { currency: state.settings.currency || "", query: $("#wl-search").value, lists: state.lists });
+}
+
+async function loadWatchlist() {
+  const card = $("#watch-card");
+  try {
+    state.watchlist = (await run("watchlist")).result;
+    drawWatchlist();
+  } catch (err) {
+    $(".form-error", card).textContent = /^Unknown action/.test(err.message)
+      ? "The Apps Script is older than this page. Redeploy it (New version) and try again." : err.message;
+    if (!state.watchlist) $("#wl-body").innerHTML = "";
+  }
+}
+
+$("#watch-link").addEventListener("click", () => {
+  const card = $("#watch-card");
+  $(".form-error", card).textContent = "";
+  $("#wl-search").value = "";
+  drawWatchlist();
+  card.showModal();
+  loadWatchlist();  // the last copy shows at once; the fresh one (the bot may have changed it) replaces it
+});
+
+$("#wl-search").addEventListener("input", drawWatchlist);
+
+$("#wl-body").addEventListener("click", async e => {
+  const button = e.target.closest("[data-wl]");
+  if (!button) return;
+  const row = (state.watchlist || []).find(w => w.id === button.dataset.id);
+  if (!row) return;
+  if (button.dataset.wl === "bought") {
+    $("#watch-card").close();
+    openEditor(null, row);
+    return;
+  }
+  // Remove can't be undone, so it asks for a second tap, like Delete.
+  if (!button.hasAttribute("data-armed")) {
+    button.setAttribute("data-armed", "");
+    button.textContent = "Tap again to remove";
+    return;
+  }
+  button.disabled = true;
+  const error = $(".form-error", $("#watch-card"));
+  error.textContent = "";
+  try {
+    state.watchlist = (await run("unwatch", { id: row.id })).result.watchlist;
+    drawWatchlist();
+    toast(`${row.producer} ${row.wine} is off your Watchlist`);
+  } catch (err) {
+    error.textContent = err.message;
+    button.disabled = false;
   }
 });
 
